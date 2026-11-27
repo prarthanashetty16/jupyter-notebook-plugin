@@ -103,6 +103,9 @@ class ValidationStatus(str, Enum):
     NO_ESTIMATED_IMPROVEMENT = "NO_ESTIMATED_IMPROVEMENT"
     UNKNOWN_COVERAGE = "UNKNOWN_COVERAGE"
     REJECTED = "REJECTED"
+    INPUT_REASSIGNMENT = "INPUT_REASSIGNMENT"
+    INPUT_DATA_REPLACEMENT = "INPUT_DATA_REPLACEMENT"
+    MISSING_REQUIRED_OUTPUT = "MISSING_REQUIRED_OUTPUT"
 
 
 STATUS_DESCRIPTIONS: dict[ValidationStatus, str] = {
@@ -121,6 +124,15 @@ STATUS_DESCRIPTIONS: dict[ValidationStatus, str] = {
     ValidationStatus.REJECTED: (
         "Candidate failed Python syntax validation or static safety checks."
     ),
+    ValidationStatus.INPUT_REASSIGNMENT: (
+        "Candidate unexpectedly reassigns or deletes an existing kernel input variable."
+    ),
+    ValidationStatus.INPUT_DATA_REPLACEMENT: (
+        "Candidate replaces an existing kernel input variable with newly constructed or toy data."
+    ),
+    ValidationStatus.MISSING_REQUIRED_OUTPUT: (
+        "Candidate does not assign all required output variables."
+    ),
 }
 
 
@@ -130,6 +142,15 @@ class SafetyCheckResult:
 
     safe: bool
     violations: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, kw_only=True)
+class InputPreservationResult:
+    """Result of static input-variable and output-binding preservation checks."""
+
+    ok: bool
+    status: ValidationStatus | None = None
+    reasons: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -175,6 +196,7 @@ class CandidateValidationResult:
     syntax_ok: bool
     syntax_error: str | None = None
     safety: SafetyCheckResult = SafetyCheckResult(safe=False)
+    input_preservation: InputPreservationResult = InputPreservationResult(ok=True)
     candidate_code: str = ""
     suggestion: OptimizationSuggestion | None = None
     candidate_report: CellReport | None = None
@@ -237,6 +259,154 @@ def check_ast_safety(tree: ast.AST) -> SafetyCheckResult:
     visitor = _SafetyVisitor()
     visitor.visit(tree)
     return SafetyCheckResult(safe=not visitor.violations, violations=tuple(visitor.violations))
+
+
+_DATA_CONSTRUCTOR_CALLS = frozenset(
+    {
+        "DataFrame",
+        "Series",
+        "array",
+        "asarray",
+        "zeros",
+        "ones",
+        "empty",
+        "full",
+        "arange",
+        "linspace",
+        "rand",
+        "randn",
+        "randint",
+        "random",
+        "standard_normal",
+    }
+)
+
+
+def _is_data_constructor_expr(node: ast.AST) -> bool:
+    if isinstance(node, ast.List | ast.Dict | ast.Tuple | ast.Set):
+        return True
+    if isinstance(node, ast.Call):
+        fn = node.func
+        if isinstance(fn, ast.Name) and fn.id in _DATA_CONSTRUCTOR_CALLS:
+            return True
+        if isinstance(fn, ast.Attribute) and fn.attr in _DATA_CONSTRUCTOR_CALLS:
+            return True
+    return False
+
+
+def _names_loaded(node: ast.AST) -> set[str]:
+    return {n.id for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
+
+
+def _external_inputs_from_source(
+    original_source: str,
+    original_report: CellReport,
+    namespace: Mapping[str, Any],
+) -> set[str]:
+    inspected = set(original_report.inspection.variables.keys())
+    if not original_source.strip():
+        return inspected
+    try:
+        orig_tree = ast.parse(original_source)
+    except SyntaxError:
+        return inspected
+    loaded = _names_loaded(orig_tree)
+    assigned_first: set[str] = set()
+    for stmt in orig_tree.body:
+        if isinstance(stmt, ast.Assign):
+            rhs_loaded = _names_loaded(stmt.value)
+            for tgt in stmt.targets:
+                if isinstance(tgt, ast.Name) and tgt.id not in rhs_loaded and tgt.id not in inspected:
+                    assigned_first.add(tgt.id)
+    known = inspected | {
+        k
+        for k, v in namespace.items()
+        if not k.startswith("_") and type(v).__name__ != "module"
+    }
+    return (loaded & known) - assigned_first
+
+
+def _check_assign_target(
+    tgt: ast.Name,
+    lineno: int,
+    rhs_loaded: set[str],
+    rhs: ast.AST,
+    external_inputs: set[str],
+) -> tuple[ValidationStatus | None, str | None]:
+    if tgt.id not in external_inputs:
+        return None, None
+    if _is_data_constructor_expr(rhs):
+        return (
+            ValidationStatus.INPUT_DATA_REPLACEMENT,
+            f"line {lineno}: input variable {tgt.id!r} replaced with newly constructed data",
+        )
+    if tgt.id not in rhs_loaded:
+        return (
+            ValidationStatus.INPUT_REASSIGNMENT,
+            f"line {lineno}: input variable {tgt.id!r} reassigned without reading original value",
+        )
+    return None, None
+
+
+def _iter_assignments(node: ast.AST) -> list[tuple[ast.Name, ast.AST]]:
+    if isinstance(node, ast.Assign):
+        return [(t, node.value) for t in node.targets if isinstance(t, ast.Name)]
+    if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
+        return [(node.target, node.value)]
+    return []
+
+
+def _collect_preservation_issues(
+    tree: ast.AST,
+    external_inputs: set[str],
+) -> tuple[ValidationStatus | None, list[str], set[str]]:
+    reasons: list[str] = []
+    status: ValidationStatus | None = None
+    assigned: set[str] = set()
+    for node in ast.walk(tree):
+        for tgt, rhs in _iter_assignments(node):
+            assigned.add(tgt.id)
+            st, msg = _check_assign_target(
+                tgt, node.lineno, _names_loaded(rhs), rhs, external_inputs
+            )
+            if msg:
+                status = st if st == ValidationStatus.INPUT_DATA_REPLACEMENT else (status or st)
+                reasons.append(msg)
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            assigned.add(node.target.id)
+        elif isinstance(node, ast.Delete):
+            for tgt in node.targets:
+                if isinstance(tgt, ast.Name) and (tgt.id in external_inputs or tgt.id not in assigned):
+                    status = status or ValidationStatus.INPUT_REASSIGNMENT
+                    reasons.append(f"line {node.lineno}: unexpected deletion of {tgt.id!r}")
+    return status, reasons, assigned
+
+
+def check_input_preservation(
+    tree: ast.AST,
+    *,
+    original_source: str,
+    original_report: CellReport,
+    namespace: Mapping[str, Any],
+    required_outputs: tuple[str, ...] = (),
+) -> InputPreservationResult:
+    """Check that candidate preserves external inputs and assigns required outputs."""
+    external_inputs = _external_inputs_from_source(original_source, original_report, namespace)
+    status, reasons, assigned_in_cand = _collect_preservation_issues(tree, external_inputs)
+    if reasons:
+        return InputPreservationResult(
+            ok=False,
+            status=status or ValidationStatus.INPUT_REASSIGNMENT,
+            reasons=tuple(reasons),
+        )
+    missing = [name for name in required_outputs if name not in assigned_in_cand]
+    if missing:
+        return InputPreservationResult(
+            ok=False,
+            status=ValidationStatus.MISSING_REQUIRED_OUTPUT,
+            reasons=(f"missing required output assignment(s): {', '.join(missing)}",),
+        )
+    return InputPreservationResult(ok=True)
 
 
 def _summarize_report(
@@ -366,6 +536,7 @@ def validate_candidate(
     namespace: Mapping[str, Any],
     pipeline: Pipeline | None = None,
     suggestion: OptimizationSuggestion | None = None,
+    required_outputs: tuple[str, ...] = (),
 ) -> CandidateValidationResult:
     """Statically validate ``candidate_code`` and compare NEXUS estimates (never executes code)."""
     if not isinstance(candidate_code, str) or not candidate_code.strip():
@@ -411,6 +582,25 @@ def validate_candidate(
             suggestion=suggestion,
         )
 
+    preservation = check_input_preservation(
+        tree,
+        original_source=original_report.source,
+        original_report=original_report,
+        namespace=namespace,
+        required_outputs=required_outputs,
+    )
+    if not preservation.ok:
+        rej_status = preservation.status or ValidationStatus.INPUT_REASSIGNMENT
+        return CandidateValidationResult(
+            status=rej_status,
+            status_description=STATUS_DESCRIPTIONS[rej_status],
+            syntax_ok=True,
+            safety=safety,
+            input_preservation=preservation,
+            candidate_code=candidate_code,
+            suggestion=suggestion,
+        )
+
     # Cap at Tier 1 so Tier 2 dry-run never executes AI-generated code.
     base_pipe = pipeline if pipeline is not None else Pipeline(tier=1)
     static_tier = min(getattr(base_pipe, "_tier", 1), 1)
@@ -432,6 +622,7 @@ def validate_candidate(
         status_description=STATUS_DESCRIPTIONS[status],
         syntax_ok=True,
         safety=safety,
+        input_preservation=preservation,
         candidate_code=candidate_code,
         suggestion=suggestion,
         candidate_report=candidate_report,

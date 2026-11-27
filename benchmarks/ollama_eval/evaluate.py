@@ -5,13 +5,21 @@ from __future__ import annotations
 import math
 import statistics
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from enum import Enum
+from typing import Any
 
 from benchmarks.ollama_eval.correctness import SemanticStatus, SemanticValidationResult
 from benchmarks.ollama_eval.dataset import CandidateGenerationRecord
 from benchmarks.ollama_eval.measure import AggregatedMeasurement
 from nexus.ai_validate import ValidationStatus
+
+HEURISTIC_IMPROVEMENT_NOTE = (
+    "Heuristic threshold: unchanged code is classified as CORRECT_NO_IMPROVEMENT; "
+    "when repetitions >= 2, a positive improvement must exceed max(orig_std_time_s, cand_std_time_s) "
+    "for time (and 64 KiB for process RSS >= 1 MiB), while a >= 10% slowdown or memory increase "
+    "is always flagged as a regression/trade-off even under high variance."
+)
 
 
 class OptimizationOutcome(str, Enum):
@@ -83,6 +91,9 @@ class WorkloadEvaluationRow:
     candidate_code: str | None = None
     candidate_title: str | None = None
     orig_coverage_complete: bool = False
+    input_preservation_ok: bool | None = None
+    orig_measurement: dict[str, Any] | None = None
+    cand_measurement: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -92,6 +103,7 @@ class EvaluationSummary:
     total_workloads: int
     generation_successes: int
     static_passed_count: int
+    input_preservation_passed_count: int = 0
     semantically_equivalent_count: int
     improved_count: int
     tradeoff_count: int
@@ -157,6 +169,30 @@ def compute_error_metrics(
     )
 
 
+def _serialize_measurement(meas: AggregatedMeasurement | None) -> dict[str, Any] | None:
+    if meas is None:
+        return None
+    return {
+        "warmup_runs": meas.warmup_runs,
+        "repetitions": meas.repetitions,
+        "successful_runs": meas.successful_runs,
+        "failed_runs": meas.failed_runs,
+        "timed_out_runs": meas.timed_out_runs,
+        "median_time_s": meas.median_time_s,
+        "mean_time_s": meas.mean_time_s,
+        "min_time_s": meas.min_time_s,
+        "max_time_s": meas.max_time_s,
+        "std_time_s": meas.std_time_s,
+        "median_peak_rss_bytes": meas.median_peak_rss_bytes,
+        "max_peak_rss_bytes": meas.max_peak_rss_bytes,
+        "median_incremental_rss_bytes": meas.median_incremental_rss_bytes,
+        "median_baseline_rss_bytes": meas.median_baseline_rss_bytes,
+        "measurement_method": meas.measurement_method,
+        "sampling_interval_s": meas.sampling_interval_s,
+        "runs": [asdict(r) for r in meas.runs],
+    }
+
+
 def _classify_outcome(
     *,
     generation_ok: bool,
@@ -165,6 +201,7 @@ def _classify_outcome(
     cand_meas: AggregatedMeasurement | None,
     ram_delta: int | None,
     time_delta: float | None,
+    unchanged_code: bool = False,
 ) -> OptimizationOutcome:
     if not generation_ok:
         return OptimizationOutcome.GENERATION_FAILED
@@ -184,16 +221,30 @@ def _classify_outcome(
         or time_delta is None
     ):
         return OptimizationOutcome.EXECUTION_FAILED
+    if unchanged_code:
+        return OptimizationOutcome.CORRECT_NO_IMPROVEMENT
 
-    ram_better = ram_delta > 0
-    ram_worse = ram_delta < 0
-    time_better = time_delta > 0
-    time_worse = time_delta < 0
+    # Conservative heuristic: positive improvements must exceed run-to-run variation,
+    # whereas >= 10% regressions are never masked by high variance.
+    time_noise = 0.0
+    if orig_meas.repetitions >= 2 and cand_meas.repetitions >= 2:
+        time_noise = max(orig_meas.std_time_s or 0.0, cand_meas.std_time_s or 0.0)
+    ram_noise_bytes = 65_536 if (orig_meas.median_peak_rss_bytes or 0) >= 1_048_576 else 0
 
-    if (ram_better and not time_worse) or (time_better and not ram_worse):
-        return OptimizationOutcome.CORRECT_AND_IMPROVED
+    orig_time = orig_meas.median_time_s or 0.0
+    orig_rss = orig_meas.median_peak_rss_bytes or 0
+    major_time_reg = orig_time > 0 and (-time_delta / orig_time) >= 0.10
+    major_ram_reg = orig_rss > 0 and (-ram_delta / orig_rss) >= 0.10
+
+    ram_better = ram_delta > ram_noise_bytes
+    ram_worse = (ram_delta < -ram_noise_bytes) or major_ram_reg
+    time_better = time_delta > time_noise
+    time_worse = (time_delta < -time_noise) or major_time_reg
+
     if (ram_better and time_worse) or (time_better and ram_worse):
         return OptimizationOutcome.CORRECT_TRADEOFF
+    if (ram_better and not time_worse) or (time_better and not ram_worse):
+        return OptimizationOutcome.CORRECT_AND_IMPROVED
     if ram_worse or time_worse:
         return OptimizationOutcome.CORRECT_WORSE
     return OptimizationOutcome.CORRECT_NO_IMPROVEMENT
@@ -258,6 +309,18 @@ def evaluate_workload_pair(
         time_delta = orig_time - cand_time
         time_pct = (time_delta / orig_time * 100.0) if orig_time > 1e-9 else None
 
+    orig_src = gen.original_report.source if original_source is None else original_source
+    cand_code = (
+        gen.optimization.suggestion.alternative_code
+        if (gen.generation_ok and gen.optimization.suggestion is not None)
+        else None
+    )
+    unchanged = (
+        cand_code is not None
+        and bool(orig_src.strip())
+        and cand_code.strip() == orig_src.strip()
+    )
+
     outcome = _classify_outcome(
         generation_ok=gen.generation_ok,
         semantic_status=sem_status,
@@ -265,6 +328,7 @@ def evaluate_workload_pair(
         cand_meas=cand_meas,
         ram_delta=ram_delta,
         time_delta=time_delta,
+        unchanged_code=unchanged,
     )
 
     failure_reason = None
@@ -275,12 +339,6 @@ def evaluate_workload_pair(
     elif val is not None and val.status == ValidationStatus.REJECTED:
         failure_reason = val.syntax_error or "; ".join(val.safety.violations)
 
-    orig_src = gen.original_report.source if original_source is None else original_source
-    cand_code = (
-        gen.optimization.suggestion.alternative_code
-        if (gen.generation_ok and gen.optimization.suggestion is not None)
-        else None
-    )
     cand_title = (
         gen.optimization.suggestion.title
         if (gen.generation_ok and gen.optimization.suggestion is not None)
@@ -329,6 +387,13 @@ def evaluate_workload_pair(
         candidate_code=cand_code,
         candidate_title=cand_title,
         orig_coverage_complete=orig_cov_complete,
+        input_preservation_ok=(
+            val.input_preservation.ok
+            if (val is not None and val.syntax_ok and val.safety.safe)
+            else None
+        ),
+        orig_measurement=_serialize_measurement(orig_meas),
+        cand_measurement=_serialize_measurement(cand_meas),
     )
 
 
@@ -401,6 +466,9 @@ def summarize_evaluation(
         generation_successes=sum(1 for r in rows if r.generation_ok),
         static_passed_count=sum(
             1 for r in rows if r.static_status == ValidationStatus.STATIC_CHECKS_PASSED.value
+        ),
+        input_preservation_passed_count=sum(
+            1 for r in rows if r.input_preservation_ok is True
         ),
         semantically_equivalent_count=sum(
             1 for r in rows if r.semantic_status == SemanticStatus.SEMANTICALLY_EQUIVALENT.value

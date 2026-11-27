@@ -78,6 +78,10 @@ def test_end_to_end_evaluation_pipeline_with_mocked_ollama_generates_reports(
     assert parsed["workloads"][0]["original_source"] == "result = np.sort(arr.copy())"
     assert parsed["workloads"][0]["candidate_code"] == "result = np.sort(arr)"
     assert parsed["workloads"][0]["candidate_title"] == "Remove redundant array copy before np.sort"
+    assert parsed["workloads"][0]["orig_measurement"]["repetitions"] == 1
+    assert len(parsed["workloads"][0]["orig_measurement"]["runs"]) == 1
+    assert parsed["workloads"][0]["cand_measurement"]["repetitions"] == 1
+    assert "sampling_interval_s" in parsed["workloads"][0]["orig_measurement"]
 
     md_text = md_path.read_text(encoding="utf-8")
     assert "NEXUS Phase 6 Ollama Optimization Evaluation Report" in md_text
@@ -107,3 +111,66 @@ def test_cli_no_ollama_mode_runs_cleanly(tmp_path: Path) -> None:
     parsed = json.loads((tmp_path / "results.json").read_text(encoding="utf-8"))
     assert parsed["workloads"][0]["original_source"] == "result = np.sort(arr.copy())"
     assert parsed["workloads"][0]["candidate_code"] is None
+
+
+def test_cli_missing_model_reports_pull_command(tmp_path: Path, monkeypatch, capsys) -> None:
+    monkeypatch.setenv("NEXUS_OLLAMA_ENABLED", "true")
+    tags = json.dumps({"models": [{"name": "llama3.2:3b"}]}).encode("utf-8")
+
+    class _TagsResp:
+        status = 200
+
+        def read(self, n: int = -1) -> bytes:
+            return tags if n < 0 else tags[:n]
+
+        def __enter__(self) -> _TagsResp:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+    with patch("urllib.request.urlopen", return_value=_TagsResp()):
+        rc = run_cli(
+            [
+                "--workloads",
+                "ol_numpy_sort",
+                "--model",
+                "qwen2.5-coder:7b",
+                "--out",
+                str(tmp_path),
+            ]
+        )
+    assert rc == 1
+    out = capsys.readouterr().out
+    assert "ollama pull qwen2.5-coder:7b" in out
+
+
+def test_rejected_input_replacement_skips_performance_measurement(tmp_path: Path) -> None:
+    cfg = OllamaConfig(enabled=True, model="qwen2.5-coder:7b")
+    model_json = {
+        "title": "Toy array replacement",
+        "alternative_code": "arr = np.array([1, 2, 3, 4, 5])\nresult = np.sort(arr)",
+        "rationale": ["Replace array"],
+        "assumptions": [],
+        "tradeoffs": [],
+    }
+    chat_payload = {
+        "model": "qwen2.5-coder:7b",
+        "message": {"role": "assistant", "content": json.dumps(model_json)},
+    }
+
+    with patch("urllib.request.urlopen", return_value=_FakeResponse(chat_payload)):
+        rows, summary = run_evaluation(
+            workload_ids=["ol_numpy_sort"],
+            size="small",
+            warmup_runs=0,
+            repetitions=1,
+            out_dir=tmp_path,
+            use_ollama=True,
+            client=OllamaClient(cfg),
+        )
+
+    assert len(rows) == 1
+    assert rows[0].static_status == "INPUT_DATA_REPLACEMENT"
+    assert rows[0].cand_measurement is None
+    assert summary.input_preservation_passed_count == 0

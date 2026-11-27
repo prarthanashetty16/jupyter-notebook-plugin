@@ -93,6 +93,9 @@ def format_optimization_report(
     )
     if not validation.safety.safe and validation.safety.violations:
         lines.extend(f"    - {v}" for v in validation.safety.violations)
+    if not validation.input_preservation.ok and validation.input_preservation.reasons:
+        lines.append("  Input/output preservation: FAILED")
+        lines.extend(f"    - {r}" for r in validation.input_preservation.reasons)
 
     if comp is not None:
         alt = comp.alternative

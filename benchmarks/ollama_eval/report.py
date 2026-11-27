@@ -11,7 +11,11 @@ from typing import Any
 
 from benchmarks.ollama_eval.correctness import WINDOWS_ISOLATION_LIMITATIONS
 from benchmarks.ollama_eval.dataset import PROMPT_VERSION, collect_environment_metadata
-from benchmarks.ollama_eval.evaluate import EvaluationSummary, WorkloadEvaluationRow
+from benchmarks.ollama_eval.evaluate import (
+    HEURISTIC_IMPROVEMENT_NOTE,
+    EvaluationSummary,
+    WorkloadEvaluationRow,
+)
 from benchmarks.ollama_eval.measure import SAMPLING_LIMITATION_NOTE
 
 REPORT_SCHEMA_VERSION = "phase6-eval-v1"
@@ -121,6 +125,7 @@ def write_markdown_report(
         f"- **Workloads evaluated**: {summary.total_workloads}",
         f"- **Ollama generation successes**: {summary.generation_successes}/{summary.total_workloads}",
         f"- **Static validation passed**: {summary.static_passed_count}/{summary.total_workloads}",
+        f"- **Input preservation passed**: {summary.input_preservation_passed_count}/{summary.total_workloads}",
         f"- **Semantically equivalent**: {summary.semantically_equivalent_count}/{summary.total_workloads}",
         f"- **Improved (correct)**: {summary.improved_count} | **Trade-offs**: {summary.tradeoff_count} | **No improvement**: {summary.no_improvement_count} | **Regressed**: {summary.regressed_count}",
         f"- **Incorrect / Failed**: {summary.incorrect_count} mismatched, {summary.failed_count} failed/timed out",
@@ -132,6 +137,8 @@ def write_markdown_report(
         f"- **Isolation**: Separate `python -I` subprocesses with stripped env and temp `cwd`. {WINDOWS_ISOLATION_LIMITATIONS}",
         "- **Correctness**: Type-aware DataFrame/Series/ndarray/scalar comparison with float tolerances.",
         f"- **Measurement**: {SAMPLING_LIMITATION_NOTE}",
+        f"- **Improvement rule**: {HEURISTIC_IMPROVEMENT_NOTE}",
+        "- **Per-repetition data**: Full `runs`, `mean`, `min`, `max`, and `std` are persisted in `results.json` under `workloads[].orig_measurement` and `workloads[].cand_measurement`.",
         "",
         "## Prediction Accuracy (NEXUS vs. Measured)",
         f"- **Coverage breakdown**: {summary.complete_coverage_count} complete-coverage, "
@@ -149,14 +156,31 @@ def write_markdown_report(
         f"MAE={_fmt_num(summary.partial_time_accuracy.mae, ' s')}, MAPE={_fmt_pct(summary.partial_time_accuracy.mape_pct)}",
         "",
         "## Per-Workload Results",
-        "| Workload | Category | Static | Semantic | Outcome | Orig RSS (B) | Cand RSS (B) | RAM Δ% | Time Δ% |",
-        "|---|---|---|---|---|---:|---:|---:|---:|",
+        "| Workload | Category | Static | Semantic | Outcome | Orig Med/Mean±Std (s) | Cand Med/Mean±Std (s) | Orig/Cand Reps | RAM Δ% | Time Δ% |",
+        "|---|---|---|---|---|---|---|---|---:|---:|",
     ]
     for r in rows:
+        om = r.orig_measurement or {}
+        cm = r.cand_measurement or {}
+        o_time = (
+            f"{om['median_time_s']:.4f}/{om['mean_time_s']:.4f}±{(om['std_time_s'] or 0.0):.4f}"
+            if om.get("median_time_s") is not None and om.get("mean_time_s") is not None
+            else "n/a"
+        )
+        c_time = (
+            f"{cm['median_time_s']:.4f}/{cm['mean_time_s']:.4f}±{(cm['std_time_s'] or 0.0):.4f}"
+            if cm.get("median_time_s") is not None and cm.get("mean_time_s") is not None
+            else "n/a"
+        )
+        reps = (
+            f"{om.get('successful_runs', 0)}/{om.get('repetitions', 0)} | "
+            f"{cm.get('successful_runs', 0)}/{cm.get('repetitions', 0)}"
+            if cm
+            else f"{om.get('successful_runs', 0)}/{om.get('repetitions', 0)} | n/a"
+        )
         lines.append(
             f"| `{r.workload_id}` | `{r.category}` | `{r.static_status}` | `{r.semantic_status}` | `{r.outcome.value}` | "
-            f"{r.orig_actual_peak_rss_bytes if r.orig_actual_peak_rss_bytes is not None else 'n/a'} | "
-            f"{r.cand_actual_peak_rss_bytes if r.cand_actual_peak_rss_bytes is not None else 'n/a'} | "
+            f"{o_time} | {c_time} | {reps} | "
             f"{_fmt_pct(r.actual_ram_reduction_pct)} | {_fmt_pct(r.actual_time_reduction_pct)} |"
         )
 

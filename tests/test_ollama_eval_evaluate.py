@@ -20,22 +20,32 @@ from nexus.pipeline import CellReport, OpEstimate
 from nexus.risk import RiskClass, RiskReport
 
 
-def _agg(workload_id: str, role: str, rss: int | None, inc: int | None, t: float | None, ok: int = 3) -> AggregatedMeasurement:
+def _agg(
+    workload_id: str,
+    role: str,
+    rss: int | None,
+    inc: int | None,
+    t: float | None,
+    ok: int = 3,
+    *,
+    reps: int = 3,
+    std_t: float = 0.0,
+) -> AggregatedMeasurement:
     return AggregatedMeasurement(
         workload_id=workload_id,
         role=role,
         size="small",
         seed=1,
         warmup_runs=1,
-        repetitions=3,
+        repetitions=reps,
         successful_runs=ok,
-        failed_runs=3 - ok,
+        failed_runs=reps - ok,
         timed_out_runs=0,
         median_time_s=t,
         min_time_s=t,
         max_time_s=t,
         mean_time_s=t,
-        std_time_s=0.0,
+        std_time_s=std_t,
         median_peak_rss_bytes=rss,
         max_peak_rss_bytes=rss,
         median_incremental_rss_bytes=inc,
@@ -224,3 +234,81 @@ def test_separate_complete_and_partial_coverage_accuracy() -> None:
     assert math.isclose(summary.complete_ram_accuracy.mae or 0.0, 0.0)
     assert summary.partial_ram_accuracy.sample_count == 1
     assert math.isclose(summary.partial_ram_accuracy.mae or 0.0, 800.0)
+
+
+def test_classification_tradeoffs_noise_unchanged_and_regressions() -> None:
+    sem_ok = SemanticValidationResult(
+        status=SemanticStatus.SEMANTICALLY_EQUIVALENT,
+        reason="ok",
+        workload_id="w",
+        size="medium",
+        seed=1,
+        original_ok=True,
+        candidate_ok=True,
+    )
+
+    # 1. RAM savings but major time regression under high std (ol_matmul pattern) -> CORRECT_TRADEOFF
+    r_ram_vs_time = evaluate_workload_pair(
+        category="matmul",
+        gen=_gen("w_matmul"),
+        semantic=sem_ok,
+        orig_meas=_agg("w_matmul", "original", 93_859_840, 8_000_000, 0.0049, ok=5, reps=5, std_t=0.0074),
+        cand_meas=_agg("w_matmul", "candidate", 89_624_576, 4_000_000, 0.0196, ok=5, reps=5, std_t=0.0271),
+        original_source="result = a.copy() @ b.copy()",
+    )
+    assert r_ram_vs_time.outcome == OptimizationOutcome.CORRECT_TRADEOFF
+
+    # 2. Time savings but major RAM regression -> CORRECT_TRADEOFF
+    r_time_vs_ram = evaluate_workload_pair(
+        category="copy",
+        gen=_gen("w_tr"),
+        semantic=sem_ok,
+        orig_meas=_agg("w_tr", "original", 80_000_000, 2_000_000, 0.010, ok=5, reps=5, std_t=0.0002),
+        cand_meas=_agg("w_tr", "candidate", 95_000_000, 17_000_000, 0.002, ok=5, reps=5, std_t=0.0001),
+        original_source="result = df.copy()",
+    )
+    assert r_time_vs_ram.outcome == OptimizationOutcome.CORRECT_TRADEOFF
+
+    # 3. Tiny changes within measurement variation -> CORRECT_NO_IMPROVEMENT
+    r_noise = evaluate_workload_pair(
+        category="copy",
+        gen=_gen("w_noise"),
+        semantic=sem_ok,
+        orig_meas=_agg("w_noise", "original", 90_000_000, 2_000_000, 0.0100, ok=5, reps=5, std_t=0.0020),
+        cand_meas=_agg("w_noise", "candidate", 89_980_000, 1_980_000, 0.0095, ok=5, reps=5, std_t=0.0020),
+        original_source="result = df.copy()",
+    )
+    assert r_noise.outcome == OptimizationOutcome.CORRECT_NO_IMPROVEMENT
+
+    # 4. Unchanged code (ol_astype pattern) -> CORRECT_NO_IMPROVEMENT
+    r_unchanged = evaluate_workload_pair(
+        category="astype",
+        gen=_gen("w_same"),
+        semantic=sem_ok,
+        orig_meas=_agg("w_same", "original", 93_000_000, 5_000_000, 0.0074, ok=5, reps=5, std_t=0.0003),
+        cand_meas=_agg("w_same", "candidate", 92_800_000, 4_800_000, 0.0066, ok=5, reps=5, std_t=0.0001),
+        original_source="x = 1",
+    )
+    assert r_unchanged.outcome == OptimizationOutcome.CORRECT_NO_IMPROVEMENT
+
+    # 5. Semantically correct but slower (no RAM improvement) -> CORRECT_WORSE
+    r_slower = evaluate_workload_pair(
+        category="copy",
+        gen=_gen("w_slow"),
+        semantic=sem_ok,
+        orig_meas=_agg("w_slow", "original", 90_000_000, 2_000_000, 0.0050, ok=5, reps=5, std_t=0.0002),
+        cand_meas=_agg("w_slow", "candidate", 90_000_000, 2_000_000, 0.0080, ok=5, reps=5, std_t=0.0002),
+        original_source="result = df.copy()",
+    )
+    assert r_slower.outcome == OptimizationOutcome.CORRECT_WORSE
+
+    # 6. Genuine improvements in both metrics -> CORRECT_AND_IMPROVED
+    r_both = evaluate_workload_pair(
+        category="concat",
+        gen=_gen("w_both"),
+        semantic=sem_ok,
+        orig_meas=_agg("w_both", "original", 92_172_288, 5_832_704, 0.0034, ok=5, reps=5, std_t=0.0005),
+        cand_meas=_agg("w_both", "candidate", 89_489_408, 3_035_136, 0.0016, ok=5, reps=5, std_t=0.0002),
+        original_source="result = pd.concat([df1.copy(), df2.copy()])",
+    )
+    assert r_both.outcome == OptimizationOutcome.CORRECT_AND_IMPROVED

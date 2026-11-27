@@ -134,3 +134,93 @@ def test_malformed_worker_payload_handled() -> None:
     assert res2.ok is False
     assert res2.exc_type == "MalformedPayloadError"
     assert json.loads("{}") == {}
+
+
+def test_phase6_failure_regressions() -> None:
+    # 1. drop_duplicates: invented pd.option_context('optimize', True)
+    s1 = get_workload("ol_drop_duplicates")
+    r1 = validate_semantic_equivalence(
+        s1.workload_id,
+        s1.source,
+        "with pd.option_context('optimize', True):\n    result = df.drop_duplicates(subset=['k', 's0'])",
+        size="small",
+        seed=s1.default_seed,
+    )
+    assert r1.status == SemanticStatus.EXECUTION_ERROR
+
+    # 2. groupby: reset_index(drop=True) + 4 column names
+    s2 = get_workload("ol_groupby")
+    r2 = validate_semantic_equivalence(
+        s2.workload_id,
+        s2.source,
+        "result = df.groupby('c0', observed=False)['f0'].agg(['mean', 'sum', 'count']).reset_index(drop=True)\nresult.columns = ['c0', 'f0_mean', 'f0_sum', 'f0_count']",
+        size="small",
+        seed=s2.default_seed,
+    )
+    assert r2.status == SemanticStatus.EXECUTION_ERROR
+
+    # 3. copy: malformed trailing quote
+    s3 = get_workload("ol_copy")
+    r3 = validate_semantic_equivalence(
+        s3.workload_id,
+        s3.source,
+        "result = df[['k', 'f0']].dropna()\"",
+        size="small",
+        seed=s3.default_seed,
+    )
+    assert r3.status == SemanticStatus.EXECUTION_ERROR
+
+    # 4. fillna_dropna: scalar .fillna() inside apply
+    s4 = get_workload("ol_fillna_dropna")
+    r4 = validate_semantic_equivalence(
+        s4.workload_id,
+        s4.source,
+        "df = df.dropna(subset=['f0']).copy()\ndef f(row):\n    row['f1'] = row['f1'].fillna(0.0)\n    return row\nresult = df.apply(f, axis=1)",
+        size="small",
+        seed=s4.default_seed,
+    )
+    assert r4.status == SemanticStatus.EXECUTION_ERROR
+
+    # 5. value_counts: del undefined tmp
+    s5 = get_workload("ol_value_counts")
+    r5 = validate_semantic_equivalence(
+        s5.workload_id,
+        s5.source,
+        "result = df['s0'].value_counts(dropna=False)\ndel df, tmp",
+        size="small",
+        seed=s5.default_seed,
+    )
+    assert r5.status == SemanticStatus.EXECUTION_ERROR
+
+    # 6. sort_values: 3-row toy DataFrame replacement
+    s6 = get_workload("ol_sort_values")
+    r6 = validate_semantic_equivalence(
+        s6.workload_id,
+        s6.source,
+        "df = pd.DataFrame({'f0': [1., 2., 3.], 'i0': [4, 5, 6]})\nresult = df.sort_values(['f0', 'i0'], ascending=[True, False])",
+        size="small",
+        seed=s6.default_seed,
+    )
+    assert r6.status == SemanticStatus.SEMANTIC_MISMATCH
+
+    # 7. matmul: 2x2 toy array replacement
+    s7 = get_workload("ol_matmul")
+    r7 = validate_semantic_equivalence(
+        s7.workload_id,
+        s7.source,
+        "a = np.array([[1, 2], [3, 4]])\nb = np.array([[5, 6], [7, 8]])\nresult = np.matmul(a, b)",
+        size="small",
+        seed=s7.default_seed,
+    )
+    assert r7.status == SemanticStatus.SEMANTIC_MISMATCH
+
+    # 8. numpy_sort: 5-element toy array replacement
+    s8 = get_workload("ol_numpy_sort")
+    r8 = validate_semantic_equivalence(
+        s8.workload_id,
+        s8.source,
+        "arr = np.array([1, 2, 3, 4, 5])\nresult = np.sort(arr)",
+        size="small",
+        seed=s8.default_seed,
+    )
+    assert r8.status == SemanticStatus.SEMANTIC_MISMATCH

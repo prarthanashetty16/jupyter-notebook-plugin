@@ -242,6 +242,24 @@ def test_optimize_includes_required_outputs_in_prompt_and_context() -> None:
         res = optimizer.optimize(snap)
 
     assert res.ok is True
+    sys_msg = captured["body"]["messages"][0]["content"]
     user_msg = captured["body"]["messages"][1]["content"]
+    assert "PRESERVE INPUT VARIABLES" in sys_msg
+    assert "Existing kernel input variables" in user_msg
+    assert "df (DataFrame" in user_msg
     assert "Required output variable(s) that MUST be assigned" in user_msg
     assert "result" in user_msg
+
+
+def test_parse_strips_markdown_fences() -> None:
+    raw = json.dumps(
+        {
+            "title": "Strip fences",
+            "alternative_code": "```python\nresult = df.sort_values('a')\n```",
+            "rationale": ["Clean"],
+            "assumptions": [],
+            "tradeoffs": [],
+        }
+    )
+    parsed = parse_optimization_response(raw, snapshot_id="s1", model="m")
+    assert parsed.alternative_code == "result = df.sort_values('a')"

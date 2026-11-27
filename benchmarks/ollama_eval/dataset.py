@@ -251,6 +251,7 @@ def generate_candidate_for_workload(
             namespace=inputs.namespace,
             pipeline=pipe,
             suggestion=opt_res.suggestion,
+            required_outputs=(spec.output_var,),
         )
 
     return CandidateGenerationRecord(

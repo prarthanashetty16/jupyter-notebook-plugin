@@ -173,3 +173,63 @@ def test_tier2_pipeline_does_not_execute_candidate() -> None:
     assert res.syntax_ok is True
     assert res.safety.safe is True
     assert res.candidate_report is not None
+
+
+def test_input_data_replacement_and_reassignment_rejected() -> None:
+    df = pd.DataFrame({"f0": [1.0, 2.0, 3.0], "i0": [1, 2, 3]})
+    arr = np.arange(100, dtype=np.float64)
+    ns = {"pd": pd, "np": np, "df": df, "arr": arr}
+
+    pipe, report, risk = _analyze("tmp = df.copy()\nresult = tmp.sort_values('f0')", ns)
+    res_toy_df = validate_candidate(
+        "df = pd.DataFrame({'f0': [1.0, 2.0]})\nresult = df.sort_values('f0')",
+        original_report=report,
+        original_risk=risk,
+        namespace=ns,
+        pipeline=pipe,
+        required_outputs=("result",),
+    )
+    assert res_toy_df.status == ValidationStatus.INPUT_DATA_REPLACEMENT
+    assert res_toy_df.input_preservation.ok is False
+
+    res_del = validate_candidate(
+        "result = df.sort_values('f0')\ndel df",
+        original_report=report,
+        original_risk=risk,
+        namespace=ns,
+        pipeline=pipe,
+        required_outputs=("result",),
+    )
+    assert res_del.status == ValidationStatus.INPUT_REASSIGNMENT
+
+    res_missing_out = validate_candidate(
+        "out = df.sort_values('f0')",
+        original_report=report,
+        original_risk=risk,
+        namespace=ns,
+        pipeline=pipe,
+        required_outputs=("result",),
+    )
+    assert res_missing_out.status == ValidationStatus.MISSING_REQUIRED_OUTPUT
+
+    # Derived rebinding of df (reading df on RHS) is allowed conservatively
+    res_derived = validate_candidate(
+        "df = df.sort_values('f0')\nresult = df",
+        original_report=report,
+        original_risk=risk,
+        namespace=ns,
+        pipeline=pipe,
+        required_outputs=("result",),
+    )
+    assert res_derived.input_preservation.ok is True
+
+    pipe2, report2, risk2 = _analyze("result = np.sort(arr.copy())", ns)
+    res_toy_arr = validate_candidate(
+        "arr = np.array([1, 2, 3, 4, 5])\nresult = np.sort(arr)",
+        original_report=report2,
+        original_risk=risk2,
+        namespace=ns,
+        pipeline=pipe2,
+        required_outputs=("result",),
+    )
+    assert res_toy_arr.status == ValidationStatus.INPUT_DATA_REPLACEMENT
