@@ -106,7 +106,7 @@ def test_optimize_full_jupyter_flow_and_existing_commands_unaffected(
     assert "AI-generated alternative" in out
     assert "Static validation: STATIC_CHECKS_PASSED" in out
     assert "Resource comparison (NEXUS estimates):" in out
-    assert "Estimated RAM savings:" in out
+    assert "Predicted RAM savings" in out
 
     # Original state and normal NEXUS commands remain intact
     assert session.last_report is orig_report

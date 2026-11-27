@@ -46,8 +46,9 @@ def format_optimization_report(
     """Format the side-by-side original, AI alternative, static validation, and comparison."""
     lines: list[str] = [
         f"[nexus] AI optimization: {suggestion.title} (model: {suggestion.model})",
-        "  NOTE: AI-generated and statically checked only — not benchmarked, not proven",
-        "        semantically equivalent, and NOT executed. Original cell is unchanged.",
+        "  NOTE: AI-generated and statically checked only — correctness is UNVERIFIED",
+        "        until independently tested, and savings below are PREDICTED (not measured).",
+        "        Original cell is unchanged and generated code was NOT executed.",
         "",
         "Original cell:",
         *_indented_code(original_source),
@@ -109,13 +110,15 @@ def format_optimization_report(
         if comp.comparison_complete and comp.ram_savings_bytes is not None:
             ram_dir = "savings" if comp.ram_savings_bytes >= 0 else "increase"
             lines.append(
-                f"  Estimated RAM {ram_dir}: {human_bytes(abs(comp.ram_savings_bytes))} "
+                f"  Predicted RAM {ram_dir} (NEXUS estimate, not measured): "
+                f"{human_bytes(abs(comp.ram_savings_bytes))} "
                 f"({abs(comp.ram_savings_pct or 0.0):.1f}%)"
             )
             if comp.time_savings_s is not None:
                 time_dir = "savings" if comp.time_savings_s >= 0 else "increase"
                 lines.append(
-                    f"  Estimated time {time_dir}: {abs(comp.time_savings_s):.3f} s "
+                    f"  Predicted time {time_dir} (NEXUS estimate, not measured): "
+                    f"{abs(comp.time_savings_s):.3f} s "
                     f"({abs(comp.time_savings_pct or 0.0):.1f}%)"
                 )
         else:
