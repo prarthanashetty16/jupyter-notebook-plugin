@@ -227,7 +227,13 @@ def generate_candidate_for_workload(
     pipe = pipeline if pipeline is not None else Pipeline(tier=1)
     orig_report = pipe.run(spec.source, inputs.namespace)
     orig_risk = assess(orig_report)
-    snapshot = build_cell_context(orig_report, orig_risk, source=spec.source, cell_seq=1)
+    snapshot = build_cell_context(
+        orig_report,
+        orig_risk,
+        source=spec.source,
+        cell_seq=1,
+        required_outputs=(spec.output_var,),
+    )
 
     used_client = client if client is not None else OllamaClient(OllamaConfig.from_env())
     optimizer = CellOptimizer(used_client)

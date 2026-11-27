@@ -14,7 +14,9 @@ from benchmarks.ollama_eval.evaluate import (
 )
 from benchmarks.ollama_eval.measure import AggregatedMeasurement
 from nexus.ai_optimize import OptimizationResult, OptimizationSuggestion
-from nexus.pipeline import CellReport
+from nexus.analyzer import analyze_cell
+from nexus.models.base import Estimate
+from nexus.pipeline import CellReport, OpEstimate
 from nexus.risk import RiskClass, RiskReport
 
 
@@ -166,3 +168,59 @@ def test_evaluate_classifies_improved_tradeoff_incorrect_and_failed() -> None:
     assert summary.tradeoff_count == 1
     assert summary.incorrect_count == 1
     assert summary.failed_count == 1
+
+
+def test_separate_complete_and_partial_coverage_accuracy() -> None:
+    ops = analyze_cell("result = df.copy()")
+    full_report = CellReport(
+        ops=ops,
+        estimates=[
+            OpEstimate(
+                op=ops[0],
+                model="copy",
+                estimate=Estimate(
+                    ram_low=400, ram_expected=500, ram_high=600,
+                    time_low=0.5, time_expected=1.0, time_high=1.5,
+                    confidence=0.9, tier=1,
+                ),
+            )
+        ],
+        source="result = df.copy()",
+    )
+    gen_complete = CandidateGenerationRecord(
+        workload_id="w_complete",
+        size="small",
+        seed=1,
+        model="m",
+        prompt_version="phase6-v1",
+        generation_ok=True,
+        generation_latency_s=0.1,
+        original_report=full_report,
+        original_risk=RiskReport(
+            risk=RiskClass.OK, reason="ok", ram_low=400, ram_expected=500, ram_high=600, partial=False
+        ),
+        optimization=OptimizationResult(ok=True),
+    )
+    gen_partial = _gen("w_partial", ok=True, pred_ram=100)  # empty ops -> partial/UNKNOWN
+
+    r_complete = evaluate_workload_pair(
+        category="copy",
+        gen=gen_complete,
+        semantic=None,
+        orig_meas=_agg("w_complete", "original", 1000, 500, 1.0),
+        cand_meas=None,
+    )
+    r_partial = evaluate_workload_pair(
+        category="copy",
+        gen=gen_partial,
+        semantic=None,
+        orig_meas=_agg("w_partial", "original", 1000, 900, 2.0),
+        cand_meas=None,
+    )
+    summary = summarize_evaluation([r_complete, r_partial])
+    assert summary.complete_coverage_count == 1
+    assert summary.partial_coverage_count == 1
+    assert summary.complete_ram_accuracy.sample_count == 1
+    assert math.isclose(summary.complete_ram_accuracy.mae or 0.0, 0.0)
+    assert summary.partial_ram_accuracy.sample_count == 1
+    assert math.isclose(summary.partial_ram_accuracy.mae or 0.0, 800.0)

@@ -134,12 +134,19 @@ def write_markdown_report(
         f"- **Measurement**: {SAMPLING_LIMITATION_NOTE}",
         "",
         "## Prediction Accuracy (NEXUS vs. Measured)",
-        f"- **RAM (incremental RSS, n={summary.ram_accuracy.sample_count}, missing={summary.ram_accuracy.missing_count})**: "
-        f"MAE={_fmt_num(summary.ram_accuracy.mae, ' B')}, MedianAE={_fmt_num(summary.ram_accuracy.median_ae, ' B')}, "
-        f"MAPE={_fmt_pct(summary.ram_accuracy.mape_pct)}, IntervalCoverage={_fmt_pct((summary.ram_accuracy.interval_coverage or 0) * 100 if summary.ram_accuracy.interval_coverage is not None else None)}",
-        f"- **Time (n={summary.time_accuracy.sample_count}, missing={summary.time_accuracy.missing_count})**: "
-        f"MAE={_fmt_num(summary.time_accuracy.mae, ' s')}, MedianAE={_fmt_num(summary.time_accuracy.median_ae, ' s')}, "
-        f"MAPE={_fmt_pct(summary.time_accuracy.mape_pct)}, IntervalCoverage={_fmt_pct((summary.time_accuracy.interval_coverage or 0) * 100 if summary.time_accuracy.interval_coverage is not None else None)}",
+        f"- **Coverage breakdown**: {summary.complete_coverage_count} complete-coverage, "
+        f"{summary.partial_coverage_count} partial/UNKNOWN-coverage, "
+        f"{summary.missing_measurement_count} missing measurement(s)",
+        f"- **Complete-coverage RAM (incremental RSS, n={summary.complete_ram_accuracy.sample_count}, missing={summary.complete_ram_accuracy.missing_count})**: "
+        f"MAE={_fmt_num(summary.complete_ram_accuracy.mae, ' B')}, MedianAE={_fmt_num(summary.complete_ram_accuracy.median_ae, ' B')}, "
+        f"MAPE={_fmt_pct(summary.complete_ram_accuracy.mape_pct)}, IntervalCoverage={_fmt_pct((summary.complete_ram_accuracy.interval_coverage or 0) * 100 if summary.complete_ram_accuracy.interval_coverage is not None else None)}",
+        f"- **Complete-coverage Time (n={summary.complete_time_accuracy.sample_count}, missing={summary.complete_time_accuracy.missing_count})**: "
+        f"MAE={_fmt_num(summary.complete_time_accuracy.mae, ' s')}, MedianAE={_fmt_num(summary.complete_time_accuracy.median_ae, ' s')}, "
+        f"MAPE={_fmt_pct(summary.complete_time_accuracy.mape_pct)}, IntervalCoverage={_fmt_pct((summary.complete_time_accuracy.interval_coverage or 0) * 100 if summary.complete_time_accuracy.interval_coverage is not None else None)}",
+        f"- **Partial/UNKNOWN-coverage RAM (diagnostic only, n={summary.partial_ram_accuracy.sample_count}, missing={summary.partial_ram_accuracy.missing_count})**: "
+        f"MAE={_fmt_num(summary.partial_ram_accuracy.mae, ' B')}, MAPE={_fmt_pct(summary.partial_ram_accuracy.mape_pct)}",
+        f"- **Partial/UNKNOWN-coverage Time (diagnostic only, n={summary.partial_time_accuracy.sample_count}, missing={summary.partial_time_accuracy.missing_count})**: "
+        f"MAE={_fmt_num(summary.partial_time_accuracy.mae, ' s')}, MAPE={_fmt_pct(summary.partial_time_accuracy.mape_pct)}",
         "",
         "## Per-Workload Results",
         "| Workload | Category | Static | Semantic | Outcome | Orig RSS (B) | Cand RSS (B) | RAM Δ% | Time Δ% |",

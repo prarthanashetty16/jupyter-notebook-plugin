@@ -147,6 +147,7 @@ class CellContextSnapshot:
     covered_operations: int = 0
     total_operations: int = 0
     cost_drivers: tuple[str, ...] = ()
+    required_outputs: tuple[str, ...] = ()
 
     def is_stale(
         self,
@@ -183,6 +184,7 @@ class CellContextSnapshot:
                 "total_operations": self.total_operations,
             },
             "cost_drivers": list(self.cost_drivers),
+            "required_outputs": list(self.required_outputs),
             "operations": [op.to_dict() for op in self.operations],
             "objects": [obj.to_dict() for obj in self.objects],
             "memory": self.memory.to_dict() if self.memory is not None else None,
@@ -245,6 +247,7 @@ def build_cell_context(
     source: str | None = None,
     cell_seq: int = 0,
     snapshot_id: str | None = None,
+    required_outputs: tuple[str, ...] = (),
 ) -> CellContextSnapshot:
     """Construct an immutable :class:`CellContextSnapshot` from a NEXUS ``CellReport``."""
     cell_source = report.source if source is None else source
@@ -353,6 +356,7 @@ def build_cell_context(
             else total_ops
         ),
         cost_drivers=drivers,
+        required_outputs=tuple(required_outputs),
     )
 
 
@@ -373,10 +377,13 @@ class ContextBuilder:
         risk: RiskReport | None = None,
         *,
         source: str | None = None,
+        required_outputs: tuple[str, ...] = (),
     ) -> CellContextSnapshot:
         """Capture a new immutable snapshot and advance the cell sequence counter."""
         self._seq += 1
-        snap = build_cell_context(report, risk, source=source, cell_seq=self._seq)
+        snap = build_cell_context(
+            report, risk, source=source, cell_seq=self._seq, required_outputs=required_outputs
+        )
         self._latest = snap
         return snap
 

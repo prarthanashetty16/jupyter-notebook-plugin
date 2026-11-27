@@ -96,9 +96,16 @@ class OptimizationResult:
 
 def _build_messages(snapshot: CellContextSnapshot) -> list[dict[str, str]]:
     context_json = json.dumps(snapshot.to_prompt_dict(), indent=2, sort_keys=True)
+    req_line = (
+        f"\nRequired output variable(s) that MUST be assigned in your replacement cell: "
+        f"{', '.join(snapshot.required_outputs)}.\n"
+        if snapshot.required_outputs
+        else ""
+    )
     user_content = (
         "Analyze the following NEXUS cell context and rewrite the complete cell to reduce "
-        "peak RAM and/or execution time.\n\n"
+        "peak RAM and/or execution time.\n"
+        f"{req_line}\n"
         f"NEXUS analysis metadata (JSON):\n{context_json}\n\n"
         "<untrusted_cell_source>\n"
         f"{snapshot.source}\n"

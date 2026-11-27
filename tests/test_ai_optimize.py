@@ -204,3 +204,44 @@ def test_optimize_rejects_oversized_request_and_response() -> None:
         )
     except Exception as exc:
         assert "limit" in str(exc).lower()
+
+
+def test_optimize_includes_required_outputs_in_prompt_and_context() -> None:
+    df = pd.DataFrame({"a": [3, 1, 2]})
+    ns = {"df": df}
+    source = "result = df.sort_values('a')"
+    report = Pipeline(tier=1).run(source, ns)
+    snap = ContextBuilder().capture(report, assess(report), required_outputs=("result",))
+    assert snap.required_outputs == ("result",)
+    assert snap.to_prompt_dict()["required_outputs"] == ["result"]
+
+    cfg = OllamaConfig(enabled=True, model="qwen2.5-coder:7b")
+    optimizer = CellOptimizer(OllamaClient(cfg))
+    chat_payload = {
+        "model": "qwen2.5-coder:7b",
+        "message": {
+            "role": "assistant",
+            "content": json.dumps(
+                {
+                    "title": "Keep result",
+                    "alternative_code": "result = df.sort_values('a')",
+                    "rationale": ["No change"],
+                    "assumptions": [],
+                    "tradeoffs": [],
+                }
+            ),
+        },
+    }
+    captured = {}
+
+    def _fake_urlopen(req, timeout=None):
+        captured["body"] = json.loads(req.data.decode("utf-8"))
+        return _FakeResponse(chat_payload)
+
+    with patch("urllib.request.urlopen", side_effect=_fake_urlopen):
+        res = optimizer.optimize(snap)
+
+    assert res.ok is True
+    user_msg = captured["body"]["messages"][1]["content"]
+    assert "Required output variable(s) that MUST be assigned" in user_msg
+    assert "result" in user_msg

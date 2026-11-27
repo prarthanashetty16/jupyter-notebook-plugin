@@ -75,6 +75,9 @@ def test_end_to_end_evaluation_pipeline_with_mocked_ollama_generates_reports(
     parsed = json.loads(json_path.read_text(encoding="utf-8"))
     assert parsed["schema_version"] == REPORT_SCHEMA_VERSION
     assert parsed["summary"]["total_workloads"] == 1
+    assert parsed["workloads"][0]["original_source"] == "result = np.sort(arr.copy())"
+    assert parsed["workloads"][0]["candidate_code"] == "result = np.sort(arr)"
+    assert parsed["workloads"][0]["candidate_title"] == "Remove redundant array copy before np.sort"
 
     md_text = md_path.read_text(encoding="utf-8")
     assert "NEXUS Phase 6 Ollama Optimization Evaluation Report" in md_text
@@ -101,3 +104,6 @@ def test_cli_no_ollama_mode_runs_cleanly(tmp_path: Path) -> None:
     assert (tmp_path / "results.csv").exists()
     assert (tmp_path / "results.json").exists()
     assert (tmp_path / "report.md").exists()
+    parsed = json.loads((tmp_path / "results.json").read_text(encoding="utf-8"))
+    assert parsed["workloads"][0]["original_source"] == "result = np.sort(arr.copy())"
+    assert parsed["workloads"][0]["candidate_code"] is None

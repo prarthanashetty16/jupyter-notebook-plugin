@@ -29,7 +29,11 @@ from benchmarks.ollama_eval.evaluate import (
     evaluate_workload_pair,
     summarize_evaluation,
 )
-from benchmarks.ollama_eval.measure import AggregatedMeasurement, measure_workload
+from benchmarks.ollama_eval.measure import (
+    DEFAULT_SAMPLE_INTERVAL_S,
+    AggregatedMeasurement,
+    measure_workload,
+)
 from benchmarks.ollama_eval.report import write_csv_report, write_json_report, write_markdown_report
 from nexus.ollama_client import OllamaClient, OllamaConfig
 
@@ -40,8 +44,9 @@ def run_evaluation(
     size: str = "small",
     seed: int | None = None,
     warmup_runs: int = 1,
-    repetitions: int = 3,
+    repetitions: int = 5,
     timeout_s: float = 30.0,
+    sample_interval_s: float = DEFAULT_SAMPLE_INTERVAL_S,
     out_dir: Path = Path("benchmarks/results/ollama_phase6"),
     use_ollama: bool = True,
     client: OllamaClient | None = None,
@@ -67,6 +72,7 @@ def run_evaluation(
             warmup_runs=warmup_runs,
             repetitions=repetitions,
             timeout_s=timeout_s,
+            sample_interval_s=sample_interval_s,
             enforce_safety=False,
         )
         semantic: SemanticValidationResult | None = None
@@ -90,6 +96,7 @@ def run_evaluation(
                 warmup_runs=warmup_runs,
                 repetitions=repetitions,
                 timeout_s=timeout_s,
+                sample_interval_s=sample_interval_s,
                 enforce_safety=True,
             )
         rows.append(
@@ -99,6 +106,7 @@ def run_evaluation(
                 semantic=semantic,
                 orig_meas=orig_meas,
                 cand_meas=cand_meas,
+                original_source=spec.source,
             )
         )
 
@@ -127,8 +135,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--size", choices=SIZE_TIERS, default="small")
     parser.add_argument("--seed", type=int, default=None)
     parser.add_argument("--warmup", type=int, default=1)
-    parser.add_argument("--reps", type=int, default=3)
+    parser.add_argument("--reps", type=int, default=5)
     parser.add_argument("--timeout", type=float, default=30.0)
+    parser.add_argument("--sample-interval", type=float, default=DEFAULT_SAMPLE_INTERVAL_S)
     parser.add_argument("--out", default="benchmarks/results/ollama_phase6")
     parser.add_argument("--no-ollama", action="store_true", help="Run baseline measurements without calling Ollama")
     args = parser.parse_args(argv)
@@ -141,6 +150,7 @@ def main(argv: list[str] | None = None) -> int:
         warmup_runs=args.warmup,
         repetitions=args.reps,
         timeout_s=args.timeout,
+        sample_interval_s=args.sample_interval,
         out_dir=Path(args.out),
         use_ollama=not args.no_ollama,
     )

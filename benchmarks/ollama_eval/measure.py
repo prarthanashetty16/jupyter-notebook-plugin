@@ -34,13 +34,13 @@ from benchmarks.ollama_eval.correctness import (
 from benchmarks.ollama_eval.dataset import collect_environment_metadata
 from nexus.ai_validate import check_ast_safety
 
-DEFAULT_SAMPLE_INTERVAL_S = 0.01
+DEFAULT_SAMPLE_INTERVAL_S = 0.002
 DEFAULT_TIMEOUT_S = 60.0
 
 SAMPLING_LIMITATION_NOTE = (
-    "Peak RSS is measured via interval-based psutil sampling combined with child OS peak "
-    "counters; short-lived spikes between polls may be missed, and OS peak counters include "
-    "process setup. Reported figures are observed peak RSS, not exact allocation peaks."
+    "Peak RSS is measured via interval-based psutil sampling (default 2 ms) combined with child OS peak "
+    "counters; short-lived spikes between polls may be missed, and Windows OS peak_wset includes "
+    "process setup (~80 MB Python/pandas baseline). Reported figures are observed peak RSS, not exact allocation peaks."
 )
 
 
@@ -81,6 +81,7 @@ class AggregatedMeasurement:
     median_peak_rss_bytes: int | None
     max_peak_rss_bytes: int | None
     median_incremental_rss_bytes: int | None
+    median_baseline_rss_bytes: int | None = None
     measurement_method: str
     sampling_interval_s: float
     sampling_limitation: str
@@ -331,6 +332,7 @@ def measure_workload(
     times = [r.execution_time_s for r in ok_runs if r.execution_time_s is not None]
     peaks = [r.peak_rss_bytes for r in ok_runs if r.peak_rss_bytes is not None]
     incs = [r.incremental_peak_rss_bytes for r in ok_runs if r.incremental_peak_rss_bytes is not None]
+    baselines = [r.baseline_rss_bytes for r in ok_runs if r.baseline_rss_bytes is not None]
 
     return AggregatedMeasurement(
         workload_id=workload_id,
@@ -350,6 +352,7 @@ def measure_workload(
         median_peak_rss_bytes=int(statistics.median(peaks)) if peaks else None,
         max_peak_rss_bytes=max(peaks) if peaks else None,
         median_incremental_rss_bytes=int(statistics.median(incs)) if incs else None,
+        median_baseline_rss_bytes=int(statistics.median(baselines)) if baselines else None,
         measurement_method="psutil_interval_sampling+os_peak",
         sampling_interval_s=sample_interval_s,
         sampling_limitation=SAMPLING_LIMITATION_NOTE,

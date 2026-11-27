@@ -30,6 +30,7 @@ def test_measure_workload_repeated_runs_and_metadata() -> None:
     assert agg.min_time_s is not None and agg.max_time_s is not None
     assert agg.min_time_s <= agg.median_time_s <= agg.max_time_s
     assert agg.median_peak_rss_bytes is not None and agg.median_peak_rss_bytes > 0
+    assert agg.median_baseline_rss_bytes is not None and agg.median_baseline_rss_bytes > 0
     assert "psutil" in agg.measurement_method
     assert "python_version" in agg.environment
 

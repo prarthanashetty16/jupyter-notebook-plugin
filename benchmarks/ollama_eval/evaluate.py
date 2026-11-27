@@ -79,6 +79,10 @@ class WorkloadEvaluationRow:
     actual_time_reduction_s: float | None
     actual_time_reduction_pct: float | None
     failure_reason: str | None = None
+    original_source: str = ""
+    candidate_code: str | None = None
+    candidate_title: str | None = None
+    orig_coverage_complete: bool = False
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -97,6 +101,13 @@ class EvaluationSummary:
     failed_count: int
     ram_accuracy: ErrorMetrics
     time_accuracy: ErrorMetrics
+    complete_ram_accuracy: ErrorMetrics
+    complete_time_accuracy: ErrorMetrics
+    partial_ram_accuracy: ErrorMetrics
+    partial_time_accuracy: ErrorMetrics
+    complete_coverage_count: int
+    partial_coverage_count: int
+    missing_measurement_count: int
     median_ram_reduction_pct: float | None
     median_time_reduction_pct: float | None
     high_risk_true_positives: int
@@ -195,6 +206,7 @@ def evaluate_workload_pair(
     semantic: SemanticValidationResult | None,
     orig_meas: AggregatedMeasurement,
     cand_meas: AggregatedMeasurement | None,
+    original_source: str | None = None,
 ) -> WorkloadEvaluationRow:
     """Evaluate one workload's predictions, validation, and measured optimization effect."""
     orig_est = gen.original_risk
@@ -263,6 +275,24 @@ def evaluate_workload_pair(
     elif val is not None and val.status == ValidationStatus.REJECTED:
         failure_reason = val.syntax_error or "; ".join(val.safety.violations)
 
+    orig_src = gen.original_report.source if original_source is None else original_source
+    cand_code = (
+        gen.optimization.suggestion.alternative_code
+        if (gen.generation_ok and gen.optimization.suggestion is not None)
+        else None
+    )
+    cand_title = (
+        gen.optimization.suggestion.title
+        if (gen.generation_ok and gen.optimization.suggestion is not None)
+        else None
+    )
+    orig_cov_complete = (
+        len(gen.original_report.ops) > 0
+        and len(gen.original_report.estimates) == len(gen.original_report.ops)
+        and orig_pred_ram is not None
+        and (orig_est is None or not orig_est.partial)
+    )
+
     return WorkloadEvaluationRow(
         workload_id=gen.workload_id,
         category=category,
@@ -295,15 +325,19 @@ def evaluate_workload_pair(
         actual_time_reduction_s=time_delta,
         actual_time_reduction_pct=time_pct,
         failure_reason=failure_reason,
+        original_source=orig_src,
+        candidate_code=cand_code,
+        candidate_title=cand_title,
+        orig_coverage_complete=orig_cov_complete,
     )
 
 
-def summarize_evaluation(
+def _pair_tuples(
     rows: Sequence[WorkloadEvaluationRow],
-    *,
-    ram_budget_bytes: int | None = None,
-) -> EvaluationSummary:
-    """Aggregate Phase 6E metrics across all evaluated workloads (including failures)."""
+) -> tuple[
+    list[tuple[float | None, float | None, float | None, float | None]],
+    list[tuple[float | None, float | None, float | None, float | None]],
+]:
     ram_pairs = [
         (
             float(r.orig_pred_ram_bytes) if r.orig_pred_ram_bytes is not None else None,
@@ -314,14 +348,26 @@ def summarize_evaluation(
         for r in rows
     ]
     time_pairs = [
-        (
-            r.orig_pred_time_s,
-            r.orig_actual_time_s,
-            r.orig_pred_time_low,
-            r.orig_pred_time_high,
-        )
+        (r.orig_pred_time_s, r.orig_actual_time_s, r.orig_pred_time_low, r.orig_pred_time_high)
         for r in rows
     ]
+    return ram_pairs, time_pairs
+
+
+def summarize_evaluation(
+    rows: Sequence[WorkloadEvaluationRow],
+    *,
+    ram_budget_bytes: int | None = None,
+) -> EvaluationSummary:
+    """Aggregate Phase 6E metrics across all evaluated workloads (including failures)."""
+    ram_pairs, time_pairs = _pair_tuples(rows)
+    complete_rows = [r for r in rows if r.orig_coverage_complete]
+    partial_rows = [r for r in rows if not r.orig_coverage_complete]
+    comp_ram_pairs, comp_time_pairs = _pair_tuples(complete_rows)
+    part_ram_pairs, part_time_pairs = _pair_tuples(partial_rows)
+    missing_meas = sum(
+        1 for r in rows if r.orig_actual_inc_rss_bytes is None or r.orig_actual_time_s is None
+    )
 
     valid_ram_pcts = [
         r.actual_ram_reduction_pct
@@ -375,6 +421,13 @@ def summarize_evaluation(
         ),
         ram_accuracy=compute_error_metrics(ram_pairs, min_mape_actual=1.0),
         time_accuracy=compute_error_metrics(time_pairs, min_mape_actual=1e-6),
+        complete_ram_accuracy=compute_error_metrics(comp_ram_pairs, min_mape_actual=1.0),
+        complete_time_accuracy=compute_error_metrics(comp_time_pairs, min_mape_actual=1e-6),
+        partial_ram_accuracy=compute_error_metrics(part_ram_pairs, min_mape_actual=1.0),
+        partial_time_accuracy=compute_error_metrics(part_time_pairs, min_mape_actual=1e-6),
+        complete_coverage_count=len(complete_rows),
+        partial_coverage_count=len(partial_rows),
+        missing_measurement_count=missing_meas,
         median_ram_reduction_pct=statistics.median(valid_ram_pcts) if valid_ram_pcts else None,
         median_time_reduction_pct=statistics.median(valid_time_pcts) if valid_time_pcts else None,
         high_risk_true_positives=tp,
