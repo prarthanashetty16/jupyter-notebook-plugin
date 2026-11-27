@@ -56,6 +56,7 @@ class NexusSession:
         self.enabled_rules: set[str] = (
             set()
         )  # suggestion rules that are off by default and opted in
+        self._cell_seq = 0
         self._in_hook = False
         self._active = 0
 
@@ -74,6 +75,17 @@ class NexusSession:
         except Exception:
             log.debug("nexus: post_run_cell failed", exc_info=True)
 
+    def _emit_report(self, report: CellReport, risk: RiskReport | None) -> None:
+        if self.verbose:
+            self._printer(format_report(report))
+            if risk is not None:
+                self._printer(risk.format())
+        elif risk is not None and risk.risk.is_alert:
+            notes = "".join("\n  " + n for n in fallback_notes(report))
+            self._printer(
+                risk.format() + notes + "\n  (%nexus suggestions for ways to lower it)"
+            )
+
     def _pre(self, info: Any) -> None:
         if self._in_hook:
             return
@@ -84,8 +96,12 @@ class NexusSession:
             source = getattr(info, "raw_cell", None)
             if not isinstance(source, str) or not source.strip():
                 return
+            stripped = source.strip()
+            if stripped.startswith("%nexus") and "\n" not in stripped:
+                return
             self._in_hook = True
             try:
+                self._cell_seq += 1
                 self.last_report = None
                 self.last_risk = None
                 self.last_source = source
@@ -104,16 +120,7 @@ class NexusSession:
                 self.last_report = report
                 self.deadline_firings += int(_has_hard_deadline_firing(report))
                 self.last_risk = assess(report)
-                risk = self.last_risk
-                if self.verbose:
-                    self._printer(format_report(report))
-                    if risk is not None:
-                        self._printer(risk.format())
-                elif risk is not None and risk.risk.is_alert:
-                    notes = "".join("\n  " + n for n in fallback_notes(report))
-                    self._printer(
-                        risk.format() + notes + "\n  (%nexus suggestions for ways to lower it)"
-                    )
+                self._emit_report(report, self.last_risk)
             finally:
                 self._in_hook = False
         except BaseException as exc:
@@ -184,3 +191,68 @@ class NexusSession:
         return (
             f"# suggested cell (NOT executed) - {sg.title} [{sg.semantics}]\n{sg.modified_source}"
         )
+
+    def optimize_last_cell(
+        self,
+        *,
+        client: Any = None,
+        optimizer: Any = None,
+    ) -> str:
+        """Request an AI whole-cell alternative for the latest analyzed cell (never executed)."""
+        from nexus.ai_context import build_cell_context
+        from nexus.ai_optimize import CellOptimizer
+        from nexus.ai_render import format_optimization_report
+        from nexus.ai_validate import validate_candidate
+        from nexus.ollama_client import OllamaClient, OllamaConfig, OllamaConfigError
+
+        report = self.last_report
+        risk = self.last_risk
+        source = self.last_source
+        seq = self._cell_seq
+        if report is None or source is None or not source.strip():
+            return "[nexus] no analysed cell yet; run a cell first"
+
+        snapshot = build_cell_context(report, risk, source=source, cell_seq=seq)
+
+        if client is None and optimizer is None:
+            try:
+                cfg = OllamaConfig.from_env()
+            except OllamaConfigError as exc:
+                return f"[nexus] Ollama configuration error: {exc}"
+            client = OllamaClient(cfg)
+
+        opt = optimizer if optimizer is not None else CellOptimizer(client)
+        if not opt._client.config.enabled:
+            return (
+                "[nexus] Ollama is disabled "
+                "(set NEXUS_OLLAMA_ENABLED=true to enable %nexus optimize)"
+            )
+
+        result = opt.optimize(
+            snapshot,
+            current_source=self.last_source,
+            current_cell_seq=self._cell_seq,
+        )
+
+        # Re-check staleness after generation in case a new cell ran while waiting.
+        if snapshot.is_stale(
+            current_source=self.last_source,
+            current_cell_seq=self._cell_seq,
+        ):
+            return (
+                "[nexus] cell changed while optimization was running; "
+                "discarding stale result"
+            )
+
+        if not result.ok or result.suggestion is None:
+            return f"[nexus] optimization failed ({result.error_kind or 'error'}): {result.error}"
+
+        validation = validate_candidate(
+            result.suggestion.alternative_code,
+            original_report=report,
+            original_risk=risk,
+            namespace=self._shell.user_ns,
+            pipeline=self.pipeline,
+            suggestion=result.suggestion,
+        )
+        return format_optimization_report(source, validation, result.suggestion)
