@@ -20,9 +20,16 @@ ENV_ENABLED = "NEXUS_OLLAMA_ENABLED"
 ENV_HOST = "NEXUS_OLLAMA_HOST"
 ENV_MODEL = "NEXUS_OLLAMA_MODEL"
 ENV_TIMEOUT = "NEXUS_OLLAMA_TIMEOUT"
+ENV_MAX_TOKENS = "NEXUS_OLLAMA_MAX_TOKENS"
+ENV_NUM_CTX = "NEXUS_OLLAMA_NUM_CTX"
 
 DEFAULT_HOST = "http://localhost:11434"
 DEFAULT_TIMEOUT_S = 120.0
+# Generation limits. Without them Ollama generates until the model stops (no output cap) inside the
+# model's default context window, which silently truncates a large prompt and makes a 7B model on
+# CPU run past the timeout. The optimizer sizes num_ctx to the prompt, capped by ``num_ctx``.
+DEFAULT_MAX_TOKENS = 1024
+DEFAULT_NUM_CTX = 8192
 MAX_RESPONSE_BYTES = 1_048_576  # 1 MiB ceiling so malformed/runaway responses cannot exhaust RAM
 
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
@@ -78,6 +85,18 @@ def _validate_host(raw: str) -> str:
     return host
 
 
+def _parse_positive_int(raw: str | None, name: str, *, default: int) -> int:
+    if raw is None or not raw.strip():
+        return default
+    try:
+        value = int(raw.strip())
+    except ValueError as exc:
+        raise OllamaConfigError(f"Invalid {name} value: {raw!r}") from exc
+    if value <= 0:
+        raise OllamaConfigError(f"{name} must be a positive integer, got {raw!r}")
+    return value
+
+
 def _parse_timeout(raw: str | None, *, default: float = DEFAULT_TIMEOUT_S) -> float:
     if raw is None or not raw.strip():
         return default
@@ -98,12 +117,16 @@ class OllamaConfig:
     host: str = DEFAULT_HOST
     model: str = ""
     timeout: float = DEFAULT_TIMEOUT_S
+    max_tokens: int = DEFAULT_MAX_TOKENS  # cap on generated tokens (Ollama ``num_predict``)
+    num_ctx: int = DEFAULT_NUM_CTX  # upper bound on the context window requested
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "host", _validate_host(self.host))
         object.__setattr__(self, "model", self.model.strip())
         if self.timeout <= 0 or self.timeout != self.timeout:
             raise OllamaConfigError(f"timeout must be positive, got {self.timeout!r}")
+        if self.max_tokens <= 0 or self.num_ctx <= 0:
+            raise OllamaConfigError("max_tokens and num_ctx must be positive")
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> OllamaConfig:
@@ -114,7 +137,18 @@ class OllamaConfig:
         host = DEFAULT_HOST if host_raw is None or not host_raw.strip() else host_raw
         model = (source.get(ENV_MODEL) or "").strip()
         timeout = _parse_timeout(source.get(ENV_TIMEOUT), default=DEFAULT_TIMEOUT_S)
-        return cls(enabled=enabled, host=host, model=model, timeout=timeout)
+        max_tokens = _parse_positive_int(
+            source.get(ENV_MAX_TOKENS), ENV_MAX_TOKENS, default=DEFAULT_MAX_TOKENS
+        )
+        num_ctx = _parse_positive_int(source.get(ENV_NUM_CTX), ENV_NUM_CTX, default=DEFAULT_NUM_CTX)
+        return cls(
+            enabled=enabled,
+            host=host,
+            model=model,
+            timeout=timeout,
+            max_tokens=max_tokens,
+            num_ctx=num_ctx,
+        )
 
     @property
     def is_configured(self) -> bool:

@@ -13,7 +13,10 @@ import pytest
 from IPython.core.interactiveshell import InteractiveShell
 from traitlets.config import Config
 
+from nexus.ai_context import hash_source
+from nexus.ai_validate import ValidationStatus
 from nexus.extension import get_session
+from nexus.session import OptimizationLifecycleStatus
 
 
 class _FakeResponse:
@@ -197,3 +200,158 @@ def test_optimize_discards_stale_result_when_new_cell_runs_mid_generation(
     out = capsys.readouterr().out
     assert "stale" in out.lower()
     assert "Stale optimization" not in out
+    assert session.last_optimization is not None
+    assert session.last_optimization.status == OptimizationLifecycleStatus.STALE
+    assert session.last_optimization.is_stale(
+        current_source=session.last_source, current_cell_seq=session._cell_seq
+    )
+    assert not session.last_optimization.is_eligible_for_approval(
+        current_source=session.last_source, current_cell_seq=session._cell_seq
+    )
+
+
+def test_optimization_record_lifecycle_and_invalidation(
+    shell, capsys, monkeypatch
+) -> None:
+    monkeypatch.setenv("NEXUS_OLLAMA_ENABLED", "true")
+    monkeypatch.setenv("NEXUS_OLLAMA_MODEL", "qwen2.5-coder:7b")
+
+    shell.user_ns["df"] = pd.DataFrame({"a": np.arange(1000, dtype=np.int64)})
+    orig_code = "tmp = df.copy()\nout = tmp.sort_values('a')"
+    shell.run_cell(orig_code)
+    capsys.readouterr()
+
+    session = get_session(shell)
+    assert session is not None
+    assert session.last_optimization is None
+
+    model_json = {
+        "title": "Avoid copy",
+        "alternative_code": "out = df.sort_values('a')",
+        "rationale": ["No copy needed."],
+        "assumptions": [],
+        "tradeoffs": [],
+    }
+    chat_payload = {
+        "model": "qwen2.5-coder:7b",
+        "message": {"role": "assistant", "content": json.dumps(model_json)},
+    }
+
+    with patch("urllib.request.urlopen", return_value=_FakeResponse(chat_payload)):
+        shell.run_cell("%nexus optimize")
+    capsys.readouterr()
+
+    rec = session.last_optimization
+    assert rec is not None
+    assert rec.original_source == orig_code
+    assert rec.candidate_code == "out = df.sort_values('a')"
+    assert rec.source_hash == hash_source(orig_code)
+    assert rec.cell_seq == session._cell_seq
+    assert rec.snapshot_id == rec.snapshot.snapshot_id
+    assert session.last_snapshot_id == rec.snapshot_id
+    assert rec.validation is not None
+    assert rec.validation.status == ValidationStatus.STATIC_CHECKS_PASSED
+    assert rec.original_summary is not None and rec.candidate_summary is not None
+    assert rec.status == OptimizationLifecycleStatus.READY
+    assert session.is_last_optimization_eligible_for_approval()
+    assert rec.is_eligible_for_approval(
+        current_source=session.last_source,
+        current_cell_seq=session._cell_seq,
+        current_snapshot_id=session.last_snapshot_id,
+    )
+
+    # Mismatched snapshot ID must make the record stale and ineligible.
+    assert rec.is_stale(
+        current_source=session.last_source,
+        current_cell_seq=session._cell_seq,
+        current_snapshot_id="mismatched-snapshot-id",
+    )
+    assert (
+        rec.lifecycle_status(
+            current_source=session.last_source,
+            current_cell_seq=session._cell_seq,
+            current_snapshot_id="mismatched-snapshot-id",
+        )
+        == OptimizationLifecycleStatus.STALE
+    )
+    assert not rec.is_eligible_for_approval(
+        current_source=session.last_source,
+        current_cell_seq=session._cell_seq,
+        current_snapshot_id="mismatched-snapshot-id",
+    )
+    saved_snapshot_id = session.last_snapshot_id
+    session.last_snapshot_id = "mismatched-snapshot-id"
+    assert not session.is_last_optimization_eligible_for_approval()
+    session.last_snapshot_id = None
+    assert not session.is_last_optimization_eligible_for_approval()
+    session.last_snapshot_id = saved_snapshot_id
+
+    # Empty and whitespace-only candidates must be ineligible.
+    from dataclasses import replace
+
+    empty_rec = replace(rec, candidate_code="")
+    ws_rec = replace(rec, candidate_code="   \n\t  ")
+    assert not empty_rec.is_eligible_for_approval(
+        current_source=session.last_source,
+        current_cell_seq=session._cell_seq,
+        current_snapshot_id=session.last_snapshot_id,
+    )
+    assert not ws_rec.is_eligible_for_approval(
+        current_source=session.last_source,
+        current_cell_seq=session._cell_seq,
+        current_snapshot_id=session.last_snapshot_id,
+    )
+
+    # A failed second optimization attempt must not leave the older candidate eligible.
+    with patch(
+        "urllib.request.urlopen",
+        side_effect=urllib.error.URLError(ConnectionRefusedError("refused")),
+    ):
+        shell.run_cell("%nexus optimize")
+    capsys.readouterr()
+    assert session.last_optimization is not None
+    assert session.last_optimization.status == OptimizationLifecycleStatus.FAILED
+    assert not session.is_last_optimization_eligible_for_approval()
+    assert not session.last_optimization.is_eligible_for_approval(
+        current_source=session.last_source, current_cell_seq=session._cell_seq
+    )
+    assert session.last_optimization is not rec
+
+    # Re-optimize successfully, then raise an exception during a subsequent optimization ->
+    # must invalidate the prior READY candidate.
+    with patch("urllib.request.urlopen", return_value=_FakeResponse(chat_payload)):
+        shell.run_cell("%nexus optimize")
+    capsys.readouterr()
+    assert session.last_optimization is not None
+    assert session.last_optimization.status == OptimizationLifecycleStatus.READY
+    assert session.is_last_optimization_eligible_for_approval()
+
+    with patch("urllib.request.urlopen", side_effect=RuntimeError("unexpected failure")):
+        with pytest.raises(RuntimeError, match="unexpected failure"):
+            session.optimize_last_cell()
+    assert session.last_optimization is not None
+    assert session.last_optimization.status == OptimizationLifecycleStatus.STALE
+    assert session.last_optimization.invalidated is True
+    assert not session.is_last_optimization_eligible_for_approval()
+    assert not session.last_optimization.is_eligible_for_approval(
+        current_source=session.last_source, current_cell_seq=session._cell_seq
+    )
+
+    # Re-optimize successfully, then run a subsequent cell -> must invalidate record.
+    with patch("urllib.request.urlopen", return_value=_FakeResponse(chat_payload)):
+        shell.run_cell("%nexus optimize")
+    capsys.readouterr()
+    rec2 = session.last_optimization
+    assert rec2 is not None and rec2.status == OptimizationLifecycleStatus.READY
+    assert session.is_last_optimization_eligible_for_approval()
+
+    shell.run_cell("z = df.copy()")
+    assert session.last_optimization is not None
+    assert session.last_optimization.status == OptimizationLifecycleStatus.STALE
+    assert not session.is_last_optimization_eligible_for_approval()
+    assert session.last_optimization.is_stale(
+        current_source=session.last_source, current_cell_seq=session._cell_seq
+    )
+    assert not session.last_optimization.is_eligible_for_approval(
+        current_source=session.last_source, current_cell_seq=session._cell_seq
+    )

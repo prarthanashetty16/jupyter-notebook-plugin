@@ -63,10 +63,18 @@ Mandatory constraints:
    - Preserve DataFrame/Series schemas, column names, column ordering, index, dtypes,
      sorting order, NaN/null behavior, duplicate handling, aggregations, and exceptions.
 3. ONLY OPTIMIZE THE SUPPLIED SOURCE:
-   - Make minimal, targeted changes to the original source code.
-   - Do not add unnecessary imports or invent non-existent pandas/NumPy APIs.
-   - Do not claim measured savings (NEXUS has not executed your code).
-   - If you cannot identify a safe improvement, return the original code unchanged.
+   - Make minimal, targeted changes to the original source code; the result must clearly be a
+     rewrite of THIS cell, not a generic example.
+   - Reuse DataFrames and intermediate results that already exist; remove repeated work (the
+     same sort, groupby, merge or copy computed twice) instead of adding new work.
+   - `pd` (pandas) and `np` (NumPy) are already imported. Do not add imports unless strictly
+     required, never add a new third-party dependency, and never use a forbidden module or
+     call listed in the request (NEXUS rejects the candidate statically if you do).
+   - No filesystem, network, subprocess, environment or system access.
+   - Do not invent non-existent pandas/NumPy APIs or variables that do not exist.
+   - Do not claim measured savings (NEXUS has not executed your code). Say what you EXPECT
+     and why; state every assumption (dtypes, uniqueness, ordering) and every trade-off.
+   - If you cannot identify a safe improvement, return the original code unchanged and say so.
 4. OUTPUT FORMAT:
    - Generate a COMPLETE Python cell, not a fragment or diff.
    - Do NOT include markdown code fences (```python or ```) inside `alternative_code`.
@@ -106,14 +114,93 @@ class OptimizationResult:
     elapsed_s: float = 0.0
 
 
+def _forbidden_line() -> str:
+    """The validator's own deny lists, so the prompt and the static checks cannot drift apart."""
+    from nexus import ai_validate
+
+    modules = ", ".join(sorted(ai_validate._DISALLOWED_MODULES))
+    builtins = ", ".join(f"{b}()" for b in sorted(ai_validate._DISALLOWED_BUILTINS))
+    attrs = ", ".join(f".{a}()" for a in sorted(ai_validate._DISALLOWED_ATTR_CALLS))
+    return (
+        f"\nForbidden (rejected by NEXUS static validation): importing {modules}; "
+        f"calling {builtins}; method calls {attrs}.\n"
+    )
+
+
+def prompt_source(source: str) -> tuple[str, bool]:
+    """The cell as plain Python for the prompt; True when IPython magics were removed.
+
+    A ``%%time`` header is not Python: a model that keeps it produces a candidate that fails the
+    syntax check. The snapshot (and its hash) keep the original text.
+    """
+    from nexus.analyzer import strip_magics
+
+    plain = strip_magics(source)
+    if plain.strip() and plain.strip() != source.strip():
+        return plain.strip("\n"), True
+    return source, False
+
+
+MAX_PROMPT_OPS = 40
+
+
+def _sig(x: Any) -> Any:
+    return float(f"{x:.3g}") if isinstance(x, float) else x
+
+
+def compact_prompt_dict(data: dict[str, Any]) -> dict[str, Any]:
+    """The snapshot's prompt metadata without per-operation repetition.
+
+    Each operation used to carry its full driver strings and full-precision floats, so metadata
+    grew with every repeated operation (24 one-line ops: 19k of a 25k-char prompt), which pushed
+    large cells past the model's context window. Drivers now appear once per model, floats keep 3
+    significant digits and at most ``MAX_PROMPT_OPS`` operations are listed.
+    """
+    out = dict(data)
+    ops = list(data.get("operations") or [])
+    drivers: dict[str, list[str]] = {}
+    compact = []
+    for op in ops[:MAX_PROMPT_OPS]:
+        entry = {k: _sig(v) for k, v in op.items() if k != "drivers"}
+        if op.get("drivers"):
+            drivers.setdefault(str(op.get("model") or op.get("name")), list(op["drivers"]))
+        compact.append(entry)
+    out["operations"] = compact
+    if drivers:
+        out["drivers_by_model"] = drivers
+    if len(ops) > MAX_PROMPT_OPS:
+        out["operations_omitted"] = len(ops) - MAX_PROMPT_OPS
+    return {k: _sig(v) for k, v in out.items()}
+
+
 def _build_messages(snapshot: CellContextSnapshot) -> list[dict[str, str]]:
-    context_json = json.dumps(snapshot.to_prompt_dict(), indent=2, sort_keys=True)
+    context_json = json.dumps(
+        compact_prompt_dict(snapshot.to_prompt_dict()),
+        separators=(",", ":"),
+        sort_keys=True,
+        default=str,
+    )
+    code, magics_removed = prompt_source(snapshot.source)
+    magic_line = (
+        "\nIPython magics (such as %%time) were removed from the cell below; return plain "
+        "Python without magics.\n"
+        if magics_removed
+        else ""
+    )
     req_line = (
         f"\nRequired output variable(s) that MUST be assigned in your replacement cell: "
         f"{', '.join(snapshot.required_outputs)}.\n"
         if snapshot.required_outputs
         else ""
     )
+    from nexus.ai_context import assigned_outputs
+
+    assigned = [n for n in assigned_outputs(snapshot.source) if n not in snapshot.required_outputs]
+    if assigned:
+        req_line += (
+            f"\nVariables the original cell assigns: {', '.join(assigned)}. Keep every one that a "
+            "later cell may read; if you drop a pure intermediate, name it in `assumptions`.\n"
+        )
     existing_inputs = [
         f"{obj.name} ({obj.kind}"
         + (f", shape={list(obj.shape)}" if obj.shape is not None else "")
@@ -130,10 +217,11 @@ def _build_messages(snapshot: CellContextSnapshot) -> list[dict[str, str]]:
     user_content = (
         "Optimize the supplied Python notebook cell to reduce peak RAM and/or execution time "
         "while preserving exact semantics.\n"
-        f"{req_line}{inputs_line}\n"
-        f"NEXUS analysis metadata (JSON):\n{context_json}\n\n"
+        f"{req_line}{inputs_line}{_forbidden_line()}{magic_line}\n"
+        "NEXUS pre-execution analysis (JSON; predictions, not measurements):\n"
+        f"{context_json}\n\n"
         "<untrusted_cell_source>\n"
-        f"{snapshot.source}\n"
+        f"{code}\n"
         "</untrusted_cell_source>\n"
     )
     return [
@@ -231,6 +319,27 @@ def _error_kind(exc: OllamaError) -> str:
     return "ollama_error"
 
 
+CHARS_PER_TOKEN = 3.0  # conservative for code + JSON (tokenizers give about 3.5-4)
+MIN_NUM_CTX = 2048
+
+
+def generation_options(prompt_chars: int, config: Any) -> dict[str, Any]:
+    """Ollama ``options`` for one request: low temperature, a bounded output and a context window
+    that fits the prompt plus that output (never larger than ``config.num_ctx``)."""
+    max_tokens = int(getattr(config, "max_tokens", 1024))
+    cap = int(getattr(config, "num_ctx", 8192))
+    needed = int(prompt_chars / CHARS_PER_TOKEN) + max_tokens + 256
+    num_ctx = min(cap, max(MIN_NUM_CTX, -(-needed // 1024) * 1024))
+    return {"temperature": 0.1, "num_predict": max_tokens, "num_ctx": num_ctx}
+
+
+def prompt_char_budget(config: Any) -> int:
+    """Largest prompt (chars) whose tokens plus the output cap still fit ``config.num_ctx``."""
+    max_tokens = int(getattr(config, "max_tokens", 1024))
+    cap = int(getattr(config, "num_ctx", 8192))
+    return max(0, int((cap - max_tokens - 256) * CHARS_PER_TOKEN))
+
+
 class CellOptimizer:
     """Generates whole-cell optimization suggestions via a local Ollama client."""
 
@@ -282,23 +391,28 @@ class CellOptimizer:
 
         messages = _build_messages(snapshot)
         total_chars = sum(len(m["content"]) for m in messages)
-        if total_chars > self._max_request_chars:
+        limit = min(self._max_request_chars, prompt_char_budget(self._client.config))
+        if total_chars > limit:
             return OptimizationResult(
                 ok=False,
                 error=(
-                    f"Optimization prompt ({total_chars} chars) exceeds "
-                    f"limit ({self._max_request_chars} chars)"
+                    f"Optimization prompt ({total_chars} chars) exceeds the limit ({limit} "
+                    "chars, set by the request cap and NEXUS_OLLAMA_NUM_CTX); the cell is too "
+                    "large to optimize as a whole. Split it into smaller cells."
                 ),
                 error_kind="request_too_large",
                 snapshot_id=snapshot.snapshot_id,
                 elapsed_s=time.perf_counter() - t0,
             )
 
+        cfg = self._client.config
+        options = generation_options(total_chars, cfg)
         try:
             response = self._client.chat(
                 messages,
                 model=model,
                 format_schema=OPTIMIZATION_RESPONSE_SCHEMA,
+                options=options,
             )
             if isinstance(response.get("error"), str) and response["error"].strip():
                 raise OllamaResponseError(f"Ollama model error: {response['error'].strip()}")
@@ -320,9 +434,20 @@ class CellOptimizer:
                 max_response_chars=self._max_response_chars,
             )
         except OllamaError as exc:
+            message = str(exc)
+            used = model or cfg.model
+            if isinstance(exc, OllamaTimeoutError):
+                message += (
+                    f" (model {used!r}, prompt {total_chars} chars, output cap "
+                    f"{options['num_predict']} tokens; a first request also loads the model). "
+                    "Retry once the model is loaded, use a smaller model (NEXUS_OLLAMA_MODEL) or "
+                    "raise NEXUS_OLLAMA_TIMEOUT. The cell is unchanged."
+                )
+            elif isinstance(exc, OllamaModelNotFoundError):
+                message += f" (install it with: ollama pull {used})"
             return OptimizationResult(
                 ok=False,
-                error=str(exc),
+                error=message,
                 error_kind=_error_kind(exc),
                 snapshot_id=snapshot.snapshot_id,
                 elapsed_s=time.perf_counter() - t0,

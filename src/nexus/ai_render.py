@@ -38,6 +38,32 @@ def _indented_code(code: str) -> list[str]:
     return [f"    {line}" for line in code.rstrip("\n").splitlines()] or ["    <empty>"]
 
 
+def _dropped_names(original_source: str, candidate: str) -> list[str]:
+    """Top-level names the original assigns that the candidate never assigns (advisory)."""
+    import ast
+
+    from nexus.ai_context import assigned_outputs
+
+    try:
+        cand = {
+            n.id for n in ast.walk(ast.parse(candidate)) if isinstance(n, ast.Name)
+            and isinstance(n.ctx, ast.Store)
+        }
+    except (SyntaxError, ValueError):
+        return []
+    return [n for n in assigned_outputs(original_source) if n not in cand]
+
+
+def _dropped_lines(original_source: str, candidate: str) -> list[str]:
+    dropped = _dropped_names(original_source, candidate)
+    if not dropped:
+        return []
+    return [
+        f"  WARNING: the alternative no longer assigns {', '.join(dropped)}; "
+        "a later cell that reads them would fail."
+    ]
+
+
 def format_optimization_report(
     original_source: str,
     validation: CandidateValidationResult,
@@ -96,6 +122,7 @@ def format_optimization_report(
     if not validation.input_preservation.ok and validation.input_preservation.reasons:
         lines.append("  Input/output preservation: FAILED")
         lines.extend(f"    - {r}" for r in validation.input_preservation.reasons)
+    lines.extend(_dropped_lines(original_source, suggestion.alternative_code))
 
     if comp is not None:
         alt = comp.alternative

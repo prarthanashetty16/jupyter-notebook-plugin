@@ -240,6 +240,44 @@ def _descriptor_to_metadata(desc: Descriptor) -> ObjectMetadata:
     )
 
 
+def _add_target_names(target: Any, names: list[str]) -> None:
+    import ast
+
+    if isinstance(target, ast.Name):
+        if not target.id.startswith("_") and target.id not in names:
+            names.append(target.id)
+    elif isinstance(target, (ast.Tuple, ast.List)):
+        for elt in target.elts:
+            _add_target_names(elt, names)
+    elif isinstance(target, ast.Starred):
+        _add_target_names(target.value, names)
+
+
+def assigned_outputs(source: str) -> tuple[str, ...]:
+    """Names the cell binds at top level, in order (``_``-prefixed names excluded).
+
+    A later cell may read any of them and NEXUS cannot see later cells, so the optimization
+    prompt names them and the report warns when an alternative drops one. IPython magics are
+    stripped first so a ``%%time`` cell still parses. Unparseable source yields ().
+    """
+    import ast
+
+    from nexus.analyzer import strip_magics
+
+    try:
+        tree = ast.parse(strip_magics(source))
+    except (SyntaxError, ValueError, RecursionError):
+        return ()
+    names: list[str] = []
+    for stmt in tree.body:
+        if isinstance(stmt, ast.Assign):
+            for tgt in stmt.targets:
+                _add_target_names(tgt, names)
+        elif isinstance(stmt, (ast.AnnAssign, ast.AugAssign)) and stmt.value is not None:
+            _add_target_names(stmt.target, names)
+    return tuple(names)
+
+
 def build_cell_context(
     report: CellReport,
     risk: RiskReport | None = None,

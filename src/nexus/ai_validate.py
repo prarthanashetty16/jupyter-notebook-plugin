@@ -306,9 +306,12 @@ def _external_inputs_from_source(
     inspected = set(original_report.inspection.variables.keys())
     if not original_source.strip():
         return inspected
+    from nexus.analyzer import strip_magics
+
     try:
-        orig_tree = ast.parse(original_source)
-    except SyntaxError:
+        # A %%time / %time cell is not plain Python; strip magics as the analyzer does.
+        orig_tree = ast.parse(strip_magics(original_source))
+    except (SyntaxError, ValueError):
         return inspected
     loaded = _names_loaded(orig_tree)
     assigned_first: set[str] = set()

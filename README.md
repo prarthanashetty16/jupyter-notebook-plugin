@@ -30,9 +30,66 @@ frame.drop_duplicates()
 ```
 
 Before that cell executes, verbose mode displays the detected operation, inspected object details, RAM low/expected/high,
-an order-of-magnitude time bucket, confidence, cost drivers, and the risk classification. By default, NEXUS prints only
-WARN and HIGH_RISK alerts. Suggestions can be requested with `%nexus suggestions`; they are proposals, are re-estimated,
-and are never applied or executed automatically.
+an order-of-magnitude time bucket, confidence, cost drivers, and the risk classification. By default, NEXUS shows a card
+for WARN, HIGH_RISK and UNKNOWN verdicts (so silence means "predicted to fit", never "not analysed"; hide UNKNOWN with
+`%nexus trigger unknown off`) and for any cell that triggers an optimization opportunity. Suggestions can be requested
+with `%nexus suggestions`; they are proposals, are re-estimated, and are never applied or executed automatically.
+`%nexus help` lists every command.
+
+## Windows setup, Ollama and the end-to-end demo
+
+PowerShell, from the repository root:
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -e ".[dev]" jupyterlab
+python -m ipykernel install --user --name nexus-env --display-name "Python (NEXUS)"
+jupyter lab notebooks\NEXUS_End_to_End_Demo.ipynb      # select the "Python (NEXUS)" kernel
+```
+
+In any notebook: `%load_ext nexus`. Every cell is then analysed before it runs. Start a cell with `%%nexus` to analyse it
+**without running it** (the pre-execution check for a cell you suspect is expensive).
+
+**Proactive optimization.** A cell whose prediction is HIGH_RISK or WARN, whose data statistics contradict its estimate,
+or that exceeds a threshold you set (`%nexus trigger ram 2GB`, `%nexus trigger time 30s`) shows an *optimization
+opportunity* before execution. NEXUS does not contact the LLM by itself; `%nexus optimize` does, for the last analysed
+cell with a known operation (a configuration cell such as `os.environ[...] = ...` is never the target).
+
+**Ollama (optional).** Install Ollama, pull a model, then configure NEXUS (environment variables, read at each
+`%nexus optimize`):
+
+```powershell
+ollama pull qwen2.5-coder:7b        # or llama3.2:3b (faster), llama3.1:8b-instruct-q4_0
+$env:NEXUS_OLLAMA_ENABLED = "true"
+$env:NEXUS_OLLAMA_MODEL   = "qwen2.5-coder:7b"
+$env:NEXUS_OLLAMA_TIMEOUT = "180"     # seconds per request (default 120); the first request also loads the model
+python -m nexus.ai_diagnostics        # server, model and generation check
+```
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `NEXUS_OLLAMA_ENABLED` | `false` | AI optimization on/off |
+| `NEXUS_OLLAMA_HOST` | `http://localhost:11434` | Ollama server |
+| `NEXUS_OLLAMA_MODEL` | (none) | any installed model; nothing is hard-coded |
+| `NEXUS_OLLAMA_TIMEOUT` | `120` | request timeout in seconds |
+| `NEXUS_OLLAMA_MAX_TOKENS` | `1024` | cap on generated tokens |
+| `NEXUS_OLLAMA_NUM_CTX` | `8192` | largest context window requested; prompts that do not fit are refused before sending |
+
+The candidate is validated statically (syntax, forbidden imports and calls, input preservation) and re-estimated; it is
+**never executed**. `%nexus candidate` shows its lifecycle state (READY / FAILED / STALE; running any cell makes it
+STALE) and `%nexus approve` prints an eligible candidate (`%nexus approve insert` also places it in a new cell below).
+
+**Troubleshooting.**
+- *No card appears:* the cell has no known operation, or it is predicted to fit (`%nexus verbose on` shows every
+  analysis; `%nexus status` shows whether NEXUS is on).
+- *`UNKNOWN ... no estimate`:* the card names, per operation, whether it is deferred, has no model, was declined, or uses
+  an input whose shape is unknown before execution.
+- *Ollama timeout:* retry once the model is loaded (first request), use a smaller model, or raise `NEXUS_OLLAMA_TIMEOUT`.
+- *`exceeds the limit ... NEXUS_OLLAMA_NUM_CTX`:* split the cell, or raise `NEXUS_OLLAMA_NUM_CTX` if the model and RAM
+  allow it.
+- *`model_not_found`:* `ollama pull <model>` or fix `NEXUS_OLLAMA_MODEL`.
+- *Wrong kernel:* in the notebook, `import sys; sys.executable` must point to `.venv\Scripts\python.exe`.
 
 ## Supported environment
 
@@ -136,8 +193,11 @@ values.
 - **Determinism FAILED:** Tier 1 hard-deadline firings exceeded the preregistered limits both under contention and idle.
   At 10M rows, the idle information-only rerun fell back on all 24/24 attempts; Tier 1 commonly falls back to Tier 0 on
   large cells (around and above 3M rows on the reference laptop). If the outer 250 ms analysis deadline itself expires,
-  the fail-safe hook leaves that cell unestimated instead of delaying execution; `%nexus status` reports deadline
-  firings.
+  the hook retries once at Tier 0 (labelled on the card) and otherwise reports the cell as UNKNOWN; it never delays
+  execution beyond the two budgets. `%nexus status` reports deadline firings.
+- **Fan-out joins:** for many-to-many merges the frozen sanity guard can reject correct Tier 1 statistics (e.g. ~4e8
+  output rows) and keep a far lower Tier 0 prior, so the risk class can read OK. NEXUS shows the contradiction and
+  surfaces an optimization opportunity, but the estimate itself is unchanged until the frozen guard is revisited.
 - **Partial cells:** the displayed lower bound covers only estimated operations; no upper bound is available for the
   complete cell.
 - **Same-cell intermediates:** frames created earlier within the cell are not live kernel variables at pre-execution

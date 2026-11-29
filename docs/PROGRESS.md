@@ -2242,3 +2242,53 @@ not been run.
   could not be reproduced from row count alone; shape and dtype may affect the 250 ms budget.
 - [x] Validation: `pytest -q` passed (915 tests), `ruff check .` passed, changed demo files passed formatting, and
   the headless notebook passed from all three working directories. Final freeze guard is run after this update.
+
+## Reliability, optimization integration and end-to-end demo (`feature/nexus-ui`)
+
+No frozen file changed (`python -m benchmarks.frozen check`: 50 files, `problems: []`). All fixes are in the session,
+display, trigger and AI layers; the estimates and risk classes are unchanged.
+
+- [x] Audit, confirmed causes. (A) `%%time` cells *are* analysed (same estimate as without the magic); the perceived
+  failure was that OK and UNKNOWN verdicts printed nothing in non-verbose mode, so an analysed cell looked
+  unanalysed. A hard-deadline timeout also left the cell silent and unestimated. (A/D) Detected-but-uncovered
+  operations carried no reason: the pipeline logs a model's `NoEstimateError` only at debug level. (C) Any cell,
+  including `os.environ[...] = ...`, replaced `last_source`, so `%nexus optimize` could optimize the configuration
+  cell. (C) `chat()` sent no `options`. With Ollama's default context window, a 27.8k-char prompt took 143 s and
+  returned an invalid response (empty code); per-operation metadata (driver strings, full-precision floats) was 19k
+  of a 25k prompt. (E) FAILED records were created `invalidated=True`, so `lifecycle_status()` always said STALE.
+  (E) The validator parsed the raw `%%time` source and lost the cell's inputs: a candidate reassigning an input was
+  accepted (old status NO_ESTIMATED_IMPROVEMENT, eligible). (E) `required_outputs` was never passed.
+- [x] Fixes. The new `nexus.coverage` module gives each operation a status (estimated, deferred, no_model, declined
+  with the model's own reason, or unknown_input), plus a reason when time is unavailable. Verdicts are shown in
+  non-verbose mode for UNKNOWN (`%nexus trigger unknown off` hides them) and for triggered opportunities. A hard
+  deadline retries once at Tier 0 (labelled), otherwise shows UNKNOWN. Warm-up at load. The optimization target is
+  now the last analysed cell with a known operation, re-analysed against the live namespace at optimize time.
+  Requests are bounded (`num_predict`, a `num_ctx` sized to the prompt, temperature 0.1), and the request size is
+  checked against the context (`NEXUS_OLLAMA_MAX_TOKENS`, `NEXUS_OLLAMA_NUM_CTX`). Prompt metadata is compacted
+  (24-line cell: 27.8k to 17.3k chars). The prompt strips magics, lists the validator's own deny lists and names the
+  assigned variables. A dropped variable is reported as an advisory warning, not a block: the existing tests treat
+  dropping an intermediate as a valid optimization. Error messages are actionable (timeout, missing model). The
+  measured wall time and post-cell RSS are added to the history.
+- [x] Pre-execution optimization (`nexus.triggers`). An opportunity is surfaced before execution on HIGH_RISK, WARN,
+  rejected statistics, or a RAM or time threshold (`%nexus trigger ...`). It never calls the LLM by itself. `%%nexus`
+  analyses a cell without running it. `%nexus candidate` and `%nexus approve [insert]` were added. Approve only prints
+  by default, because under "Run All" an inserted cell may be executed.
+- [x] Finding (frozen, needs approval to change). For a many-to-many merge, Tier 1 computes about 3.6e9 output rows,
+  but `guard.py` rejects it as "far outside Tier 0's range" and keeps the Tier 0 prior (55 MB), so the risk class is
+  OK. NEXUS now shows the contradiction and triggers an opportunity. The guard and the risk class are unchanged.
+- [x] Demo: `notebooks/NEXUS_End_to_End_Demo.ipynb` (58 cells) runs top to bottom in a fresh kernel (nbclient, 74 s,
+  0 errors, real Qwen 2.5 Coder 7B call). WARN and HIGH_RISK are labelled simulations (real estimates, simulated
+  headroom). Benchmark at 1.1M rows, measured in spawned processes: 2 of 4 peaks inside the range (sort, groupby;
+  drop_duplicates and the left merge were over-predicted, measured 0.58x and 0.45x of expected); 4 of 4 time buckets
+  matched. This is one machine and one size, information only.
+- [x] Live Ollama. Small cell: llama3.2:3b 38.8 s cold, qwen2.5-coder:7b 87 s cold. Warm A/B with an identical prompt:
+  options made no consistent difference (24.6/31.3 s vs 31.4/29.5 s). 24-line cell with the compact prompt: valid
+  candidate in 211 s with about 1 GB free RAM, so the 120 s default is too short for large cells with a 7B model on
+  this machine (documented; the default was not raised).
+- [x] Tests: 1027 passed, 1 skipped, 2 pre-existing failures (`test_bench_evaluate::test_end_to_end_report_from_csv`,
+  `test_dryrun::test_a_memory_hog_is_killed_at_the_cap`; both also fail on the baseline, 1003 passed). There are 24
+  new regression tests in `tests/test_reliability.py`. `test_slow_analysis_times_out_silently` became
+  `..._and_says_unknown` (intentional behaviour change). `ruff check .`: only 3 findings remain, in the untracked WIP
+  `tests/test_ui_views.py`.
+- Open: the guard/fan-out decision (frozen); `*.ipynb` is git-ignored, so the demo needs `git add -f`; semantic
+  equivalence of AI candidates remains unverified by design.
