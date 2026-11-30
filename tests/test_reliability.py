@@ -244,11 +244,9 @@ def test_prompt_strips_magics_and_lists_forbidden_imports():
     snap = build_cell_context(report, None, source=src, cell_seq=1)
     user = _build_messages(snap)[1]["content"]
     assert "%%time" not in user.split("<untrusted_cell_source>")[1]
-    assert (
-        "magics" in user
-        and "subprocess" in user
-        and "Variables the original cell assigns: out" in user
-    )
+    assert "magics" in user and "subprocess" in user
+    # ``out`` is the cell's result, never offered to the model as a removable intermediate
+    assert "you may remove them" not in user
     assert snap.source == src  # the snapshot keeps the original text and hash
     assert prompt_source("x = 1") == ("x = 1", False)
 

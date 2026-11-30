@@ -263,3 +263,15 @@ def test_parse_strips_markdown_fences() -> None:
     )
     parsed = parse_optimization_response(raw, snapshot_id="s1", model="m")
     assert parsed.alternative_code == "result = df.sort_values('a')"
+
+
+def test_optimize_refuses_unclassifiable_source_without_calling_ollama() -> None:
+    import dataclasses
+
+    snap = dataclasses.replace(_make_snapshot(), source="result = out.sort_values(")
+    optimizer = CellOptimizer(OllamaClient(OllamaConfig(enabled=True, model="qwen2.5-coder:7b")))
+    with patch("urllib.request.urlopen") as mock_open:
+        res = optimizer.optimize(snap)
+    assert res.ok is False and res.error_kind == "classification_failed"
+    assert "Output classification failed" in (res.error or "")
+    mock_open.assert_not_called()

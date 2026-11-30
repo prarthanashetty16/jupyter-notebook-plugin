@@ -278,6 +278,246 @@ def assigned_outputs(source: str) -> tuple[str, ...]:
     return tuple(names)
 
 
+@dataclass(frozen=True)
+class OutputClassification:
+    """Which names a cell binds that an alternative must keep, and which it may drop.
+
+    ``required`` maps each required name to the evidence that makes it required. ``intermediate``
+    names are only consumed inside the cell itself and nothing shows a later use of them.
+
+    ``complete`` is False when the cell could not be classified (its source does not parse).
+    Empty ``required`` is then NOT a statement that nothing is required: callers must refuse to
+    optimize instead of treating it as a successful classification. ``failure`` says why.
+    """
+
+    required: dict[str, str]
+    intermediate: tuple[str, ...]
+    complete: bool = True
+    failure: str = ""
+
+
+def _parse_cell(source: str) -> tuple[Any, str]:
+    """The cell's AST (magics stripped) and ``""``, or ``None`` and the reason it failed."""
+    import ast
+
+    from nexus.analyzer import strip_magics
+
+    try:
+        return ast.parse(strip_magics(source)), ""
+    except (SyntaxError, ValueError, RecursionError) as exc:
+        return None, f"{type(exc).__name__}: {exc}"
+
+
+def _loads(node: Any) -> set[str]:
+    import ast
+
+    return {n.id for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
+
+
+def _binding_targets(node: Any) -> list[Any]:
+    """The target expressions ``node`` itself binds in the enclosing scope (not its children)."""
+    import ast
+
+    if isinstance(node, ast.Assign):
+        return list(node.targets)
+    if isinstance(node, (ast.AnnAssign, ast.AugAssign)):
+        return [node.target] if node.value is not None else []
+    if isinstance(node, (ast.For, ast.AsyncFor, ast.NamedExpr)):
+        # A walrus binds in the enclosing scope, even inside a comprehension.
+        return [node.target]
+    if isinstance(node, ast.withitem):
+        return [node.optional_vars] if node.optional_vars is not None else []
+    if isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name is not None:
+        return [ast.Name(id=node.name)]
+    # ``except E as e`` is not a binding here: Python unbinds ``e`` when the handler ends.
+    return []
+
+
+def _collect_binds(node: Any, names: list[str]) -> None:
+    import ast
+
+    # Function, class and lambda bodies are their own scope: nothing bound there outlives the
+    # cell's namespace (the def/class name itself is not tracked, as before).
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+        return
+    for target in _binding_targets(node):
+        _add_target_names(target, names)
+    for child in ast.iter_child_nodes(node):
+        _collect_binds(child, names)
+    if isinstance(node, ast.MatchMapping) and node.rest is not None:
+        _add_target_names(ast.Name(id=node.rest), names)  # ``**rest`` follows the sub-patterns
+
+
+def bound_names(node: Any) -> list[str]:
+    """Names ``node`` binds in the cell namespace, in source order, at ANY nesting depth.
+
+    Bindings inside ``if``/``for``/``while``/``with``/``try``/``match`` blocks count, because their
+    final value may outlive the cell. Comprehension and function/class/lambda scopes do not,
+    including a ``global`` assignment inside a function: it binds the namespace only if the
+    function is called, which static analysis cannot confirm. ``_``-prefixed names are excluded.
+    """
+    names: list[str] = []
+    _collect_binds(node, names)
+    return names
+
+
+_AFTER_EVERYTHING = (float("inf"), float("inf"))
+
+
+def _deleted_names(target: Any) -> list[str]:
+    """Names a ``del`` target unbinds; ``del x.attr`` / ``del x[i]`` leave ``x`` bound."""
+    import ast
+
+    if isinstance(target, ast.Name):
+        return [target.id]
+    if isinstance(target, (ast.Tuple, ast.List)):
+        return [n for elt in target.elts for n in _deleted_names(elt)]
+    return []
+
+
+def _global_deletions(scope: Any) -> set[str]:
+    """Names a function/class body may delete from the notebook (``global x`` + ``del x``)."""
+    import ast
+
+    declared = {n for node in ast.walk(scope) if isinstance(node, ast.Global) for n in node.names}
+    return {
+        name
+        for node in ast.walk(scope)
+        if isinstance(node, ast.Delete)
+        for tgt in node.targets
+        for name in _deleted_names(tgt)
+        if name in declared
+    }
+
+
+def _collect_deletions(node: Any, out: dict[str, tuple[float, float]]) -> None:
+    """Latest position at which each notebook-level name MAY be deleted.
+
+    A ``del`` inside a function or class body only reaches the notebook namespace through a
+    ``global`` declaration; such a deletion may run whenever the function is called, so it is
+    placed after everything and can never be undone by a later assignment.
+    """
+    import ast
+
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        for name in _global_deletions(node):
+            out[name] = _AFTER_EVERYTHING
+        return
+    if isinstance(node, ast.Delete):
+        pos = (float(node.lineno), float(node.col_offset))
+        for tgt in node.targets:
+            for name in _deleted_names(tgt):
+                out[name] = max(out.get(name, pos), pos)
+    for child in ast.iter_child_nodes(node):
+        _collect_deletions(child, out)
+
+
+def surviving_names(tree: Any) -> list[str]:
+    """The names of ``bound_names(tree)`` that certainly still exist when the cell ends.
+
+    A name that any ``del`` may remove (at any depth, including a conditional or a loop) survives
+    only if a TOP-LEVEL plain assignment after the last such ``del`` rebinds it: that statement
+    always runs once the cell gets past it, whereas a nested rebinding might not. Anything less
+    certain counts as removed, so a candidate cannot claim an output it may have deleted.
+    """
+    import ast
+
+    deletions: dict[str, tuple[float, float]] = {}
+    _collect_deletions(tree, deletions)
+    rebinds: dict[str, tuple[float, float]] = {}
+    for stmt in getattr(tree, "body", []):
+        if isinstance(stmt, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+            for name in bound_names(stmt):
+                rebinds[name] = (float(stmt.lineno), float(stmt.col_offset))
+    return [
+        name
+        for name in bound_names(tree)
+        if name not in deletions or rebinds.get(name, (-1.0, -1.0)) > deletions[name]
+    ]
+
+
+def _downstream_loads(sources: tuple[str, ...] | list[str]) -> set[str]:
+    """Names later cells read. An unparseable later cell counts every identifier in it as read,
+    so a syntax error there can only make more names required, never fewer."""
+    import re
+
+    names: set[str] = set()
+    for src in sources:
+        tree, _ = _parse_cell(src)
+        if tree is not None:
+            names |= _loads(tree)
+        else:
+            names |= set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", src))
+    return names
+
+
+def classify_outputs(
+    source: str, downstream_sources: tuple[str, ...] | list[str] | None = ()
+) -> OutputClassification:
+    """Split the names the cell binds into required outputs and intermediates.
+
+    A name is REQUIRED when any of these holds (strongest evidence first):
+
+    1. a downstream cell (executed after this one) reads it;
+    2. its final value is never read in a LATER top-level statement of the cell, so it is the
+       cell's result (``per_store_qty = ...`` at the end of the cell);
+    3. the cell's trailing bare expression displays it.
+
+    Otherwise it is an INTERMEDIATE (``tmp`` / ``work`` consumed by a later line) that an
+    alternative may remove. Being read later in the cell is therefore not enough on its own:
+    a downstream read or display keeps a name required. Cells not yet executed are invisible to
+    the kernel, so rule 1 only sees cells that ran after the analysed one.
+
+    Names bound inside nested blocks (a loop body, a branch, ``with``, ``try``) are attributed to
+    the enclosing top-level statement; a read inside that same statement does not make them
+    intermediates, so a value produced by a loop or branch and not consumed afterwards stays
+    required. ``downstream_sources=None`` means the later cells are UNKNOWN (history could not be
+    matched): every bound name is then required. An unparseable cell yields
+    ``complete=False`` and must not be optimized.
+    """
+    import ast
+
+    tree, error = _parse_cell(source)
+    if tree is None:
+        return OutputClassification(
+            required={},
+            intermediate=(),
+            complete=False,
+            failure=f"the cell source could not be parsed ({error})",
+        )
+
+    body = tree.body
+    last_bind: dict[str, int] = {}
+    order: list[str] = []
+    for i, stmt in enumerate(body):
+        for name in bound_names(stmt):
+            last_bind[name] = i
+            if name not in order:
+                order.append(name)
+
+    if downstream_sources is None:
+        reason = "later cells could not be identified in the notebook history (kept conservatively)"
+        return OutputClassification(required=dict.fromkeys(order, reason), intermediate=())
+
+    downstream = _downstream_loads(downstream_sources)
+    stmt_loads = [_loads(stmt) for stmt in body]
+    displayed = _loads(body[-1].value) if body and isinstance(body[-1], ast.Expr) else set()
+
+    required: dict[str, str] = {}
+    intermediate: list[str] = []
+    for name in order:
+        read_after = any(name in loads for loads in stmt_loads[last_bind[name] + 1 :])
+        if name in downstream:
+            required[name] = "read by a later cell"
+        elif not read_after:
+            required[name] = "final value is not used inside the cell (a result of the cell)"
+        elif name in displayed:
+            required[name] = "displayed by the cell's last expression"
+        else:
+            intermediate.append(name)
+    return OutputClassification(required=required, intermediate=tuple(intermediate))
+
+
 def build_cell_context(
     report: CellReport,
     risk: RiskReport | None = None,

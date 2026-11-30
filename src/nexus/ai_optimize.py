@@ -193,13 +193,17 @@ def _build_messages(snapshot: CellContextSnapshot) -> list[dict[str, str]]:
         if snapshot.required_outputs
         else ""
     )
-    from nexus.ai_context import assigned_outputs
+    from nexus.ai_context import classify_outputs
 
-    assigned = [n for n in assigned_outputs(snapshot.source) if n not in snapshot.required_outputs]
+    assigned = [
+        n
+        for n in classify_outputs(snapshot.source).intermediate
+        if n not in snapshot.required_outputs
+    ]
     if assigned:
         req_line += (
-            f"\nVariables the original cell assigns: {', '.join(assigned)}. Keep every one that a "
-            "later cell may read; if you drop a pure intermediate, name it in `assumptions`.\n"
+            f"\nIntermediate variables (only used inside this cell; you may remove them): "
+            f"{', '.join(assigned)}. If you remove one, say so in `assumptions`.\n"
         )
     existing_inputs = [
         f"{obj.name} ({obj.kind}"
@@ -340,6 +344,26 @@ def prompt_char_budget(config: Any) -> int:
     return max(0, int((cap - max_tokens - 256) * CHARS_PER_TOKEN))
 
 
+def _refuse_unclassifiable(snapshot: CellContextSnapshot, t0: float) -> OptimizationResult | None:
+    """A failed result when the cell's outputs cannot be classified, so no prompt is sent.
+
+    Without a classification the prompt could not name the required outputs, and validation
+    could not block a candidate that drops one.
+    """
+    from nexus.ai_context import classify_outputs
+
+    outputs = classify_outputs(snapshot.source)
+    if outputs.complete:
+        return None
+    return OptimizationResult(
+        ok=False,
+        error=f"Output classification failed: {outputs.failure}; optimization was not attempted",
+        error_kind="classification_failed",
+        snapshot_id=snapshot.snapshot_id,
+        elapsed_s=time.perf_counter() - t0,
+    )
+
+
 class CellOptimizer:
     """Generates whole-cell optimization suggestions via a local Ollama client."""
 
@@ -353,6 +377,17 @@ class CellOptimizer:
         self._client = client if client is not None else OllamaClient()
         self._max_request_chars = max_request_chars
         self._max_response_chars = max_response_chars
+
+    def _disabled(self, snapshot: CellContextSnapshot, t0: float) -> OptimizationResult | None:
+        if self._client.config.enabled:
+            return None
+        return OptimizationResult(
+            ok=False,
+            error="Ollama integration is disabled",
+            error_kind="disabled",
+            snapshot_id=snapshot.snapshot_id,
+            elapsed_s=time.perf_counter() - t0,
+        )
 
     def optimize(
         self,
@@ -380,14 +415,9 @@ class CellOptimizer:
                 elapsed_s=time.perf_counter() - t0,
             )
 
-        if not self._client.config.enabled:
-            return OptimizationResult(
-                ok=False,
-                error="Ollama integration is disabled",
-                error_kind="disabled",
-                snapshot_id=snapshot.snapshot_id,
-                elapsed_s=time.perf_counter() - t0,
-            )
+        refused = self._disabled(snapshot, t0) or _refuse_unclassifiable(snapshot, t0)
+        if refused is not None:
+            return refused
 
         messages = _build_messages(snapshot)
         total_chars = sum(len(m["content"]) for m in messages)

@@ -55,8 +55,18 @@ _BLOCKING_VALIDATION_STATUSES = frozenset(
         ValidationStatus.INPUT_REASSIGNMENT,
         ValidationStatus.INPUT_DATA_REPLACEMENT,
         ValidationStatus.MISSING_REQUIRED_OUTPUT,
+        # Static checks passed but NEXUS could not compare resources for the whole cell: the
+        # candidate is unverified, so it is shown for review but never approvable or insertable.
+        ValidationStatus.UNKNOWN_COVERAGE,
     }
 )
+
+_BLOCK_REASONS = {
+    ValidationStatus.UNKNOWN_COVERAGE: (
+        "resource comparison incomplete: NEXUS cannot estimate every operation of the "
+        "original or the candidate, so the candidate is unverified"
+    ),
+}
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -160,6 +170,62 @@ class AnalysisTarget:
     risk: RiskReport | None
     coverage: tuple[OpCoverage, ...] = ()
     opportunity: Opportunity | None = None
+    # Length of IPython's input history when the cell was analysed (None: history unavailable)
+    # and whether it came from a ``%%nexus`` preview; together they locate the cell's own entry.
+    history_len: int | None = None
+    from_preview: bool = False
+
+
+def _normalize_cell(source: str) -> str:
+    return source.replace("\r\n", "\n").strip()
+
+
+def _preview_body(entry: str) -> str | None:
+    """The body of a ``%%nexus`` history entry, or None when ``entry`` is not a preview cell."""
+    first, _, rest = _normalize_cell(entry).partition("\n")
+    if first.split()[:1] != ["%%nexus"]:
+        return None
+    return _normalize_cell(rest)
+
+
+def locate_downstream(
+    hist: list[str], target_source: str, history_len: int | None, *, from_preview: bool
+) -> tuple[str, ...] | None:
+    """History entries recorded after the analysed cell, or None when its entry is not found.
+
+    The entry is located by POSITION (``history_len`` at analysis time) and confirmed by an exact
+    normalized source match, so repeated or overlapping cell sources cannot select the wrong
+    entry. IPython triggers ``pre_run_cell`` before storing the input, so an executed cell sits at
+    ``history_len``; the slot before it is accepted too, for front ends that store first. A
+    ``%%nexus`` preview runs after its magic cell was stored, so it sits at ``history_len - 1``
+    and is matched on its body. With nothing recorded since the analysis there is no later cell.
+    None means "later cells unknown": callers must then keep every output.
+    """
+    if history_len is None:
+        return None
+    if len(hist) <= history_len:
+        return ()
+    want = _normalize_cell(target_source)
+
+    def matches(i: int) -> bool:
+        if not 0 <= i < len(hist) or not want:
+            return False
+        entry = hist[i] or ""
+        if from_preview:
+            return _preview_body(entry) == want
+        return _normalize_cell(entry) == want
+
+    if from_preview:
+        index = history_len - 1 if matches(history_len - 1) else None
+    elif matches(history_len):
+        index = history_len
+    elif matches(history_len - 1):
+        index = history_len - 1
+    else:
+        index = None
+    if index is None:
+        return None
+    return tuple(src for src in hist[index + 1 :] if src and not _is_nexus_command(src))
 
 
 def _is_nexus_command(source: str) -> bool:
@@ -375,10 +441,41 @@ class NexusSession:
         )
         validation = record.validation.status.value if record.validation else "n/a"
         eligible = self.is_last_optimization_eligible_for_approval()
+        why = ""
+        if not eligible and record.validation is not None:
+            v = record.validation
+            reasons = (
+                v.input_preservation.reasons
+                or v.safety.violations
+                or ((v.syntax_error,) if v.syntax_error else ())
+                or ((_BLOCK_REASONS[v.status],) if v.status in _BLOCK_REASONS else ())
+            )
+            why = f" ({reasons[0]})" if reasons else ""
         return (
             f"[nexus] optimization for cell #{record.cell_seq}: {status.value}; "
             f"validation {validation}; "
-            f"{'eligible for approval (%nexus approve)' if eligible else 'NOT eligible for approval'}"
+            + ("eligible for approval (%nexus approve)" if eligible else f"NOT eligible for approval{why}")
+        )
+
+    def _history_len(self) -> int | None:
+        try:
+            return len(self._shell.history_manager.input_hist_raw)
+        except Exception:
+            return None
+
+    def _downstream_sources(self, target: AnalysisTarget) -> tuple[str, ...] | None:
+        """Cells executed after ``target`` (IPython input history), for output classification.
+
+        Only cells that already ran are visible to the kernel; ``%nexus`` command lines are
+        dropped. Returns None when history is unavailable or the target's own entry cannot be
+        identified with confidence (see :func:`locate_downstream`); outputs are then all kept.
+        """
+        try:
+            hist = list(self._shell.history_manager.input_hist_raw)
+        except Exception:
+            return None
+        return locate_downstream(
+            hist, target.source, target.history_len, from_preview=target.from_preview
         )
 
     def approve(self, *, insert: bool = False) -> str:
@@ -406,9 +503,12 @@ class NexusSession:
             f"# NEXUS AI candidate (NOT executed)\n{code}"
         )
 
-    def _analyse(self, source: str, *, force_display: bool = False) -> None:
+    def _analyse(
+        self, source: str, *, force_display: bool = False, from_preview: bool = False
+    ) -> None:
         """Analyse ``source`` against the live namespace and update the session state."""
         self._cell_seq += 1
+        history_len = self._history_len()
         self.last_report = None
         self.last_risk = None
         self.last_source = source
@@ -463,6 +563,8 @@ class NexusSession:
             risk=self.last_risk,
             coverage=tuple(self.last_coverage),
             opportunity=self.opportunity,
+            history_len=history_len,
+            from_preview=from_preview,
         )
         self.history.append(
             history_entry_from_report(
@@ -502,7 +604,7 @@ class NexusSession:
             return
         self._in_hook = True
         try:
-            self._analyse(source, force_display=True)
+            self._analyse(source, force_display=True, from_preview=True)
         except Exception:
             log.debug("nexus: preview failed", exc_info=True)
             self._printer("[nexus] could not analyse this cell")
@@ -704,7 +806,7 @@ class NexusSession:
         re-analysed against the current namespace first, so the prompt and the comparison use
         the live data, not the state at the time the cell was first seen.
         """
-        from nexus.ai_context import build_cell_context
+        from nexus.ai_context import build_cell_context, classify_outputs
         from nexus.ai_optimize import CellOptimizer
         from nexus.ai_render import format_optimization_report
         from nexus.ai_validate import validate_candidate
@@ -732,11 +834,24 @@ class NexusSession:
         # Invalidate any previous optimization record before starting a new attempt.
         self._invalidate_last_optimization()
 
+        # Required outputs: names a later cell reads, or whose final value is the cell's result.
+        # Intermediates (tmp, work) may be removed; validation blocks a candidate that drops a
+        # required output (MISSING_REQUIRED_OUTPUT is never eligible for approval).
+        outputs = classify_outputs(source, self._downstream_sources(target))
+        if not outputs.complete:
+            # Without a classification NEXUS cannot tell a removable intermediate from a result
+            # the notebook needs, so no candidate is requested (fail closed, never an empty set).
+            return (
+                f"[nexus] output classification failed: {outputs.failure}. "
+                "Optimization was not attempted (no AI candidate was requested)."
+            )
+        required = tuple(outputs.required)
         snapshot = build_cell_context(
             report,
             risk,
             source=source,
             cell_seq=seq,
+            required_outputs=required,
         )
 
         # Track the identity of the snapshot currently being optimized.
@@ -826,6 +941,7 @@ class NexusSession:
             namespace=self._shell.user_ns,
             pipeline=self.pipeline,
             suggestion=result.suggestion,
+            required_outputs=required,
         )
 
         comp = validation.comparison

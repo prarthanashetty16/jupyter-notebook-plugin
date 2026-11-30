@@ -395,13 +395,21 @@ def check_input_preservation(
 ) -> InputPreservationResult:
     """Check that candidate preserves external inputs and assigns required outputs."""
     external_inputs = _external_inputs_from_source(original_source, original_report, namespace)
-    status, reasons, assigned_in_cand = _collect_preservation_issues(tree, external_inputs)
+    status, reasons, _ = _collect_preservation_issues(tree, external_inputs)
     if reasons:
         return InputPreservationResult(
             ok=False,
             status=status or ValidationStatus.INPUT_REASSIGNMENT,
             reasons=tuple(reasons),
         )
+    from nexus.ai_context import surviving_names
+
+    # Only bindings in the notebook namespace count, with the same rules as classify_outputs:
+    # loops, branches, with/try/match and tuple or chained targets do; function, class, lambda
+    # and comprehension bodies do not. A ``global`` assignment inside a function is not counted
+    # either, since nothing proves the function is ever called. A name that a ``del`` may remove
+    # and that is not certainly rebound afterwards is not produced either.
+    assigned_in_cand = set(surviving_names(tree))
     missing = [name for name in required_outputs if name not in assigned_in_cand]
     if missing:
         return InputPreservationResult(

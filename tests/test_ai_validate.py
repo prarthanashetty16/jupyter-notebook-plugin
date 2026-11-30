@@ -233,3 +233,136 @@ def test_input_data_replacement_and_reassignment_rejected() -> None:
         required_outputs=("result",),
     )
     assert res_toy_arr.status == ValidationStatus.INPUT_DATA_REPLACEMENT
+
+
+_SCOPE_NS = {"pd": pd, "df": pd.DataFrame({"f0": [1.0, 2.0, 3.0]})}
+
+
+def _validate_scope(candidate: str):
+    pipe, report, risk = _analyze("tmp = df.copy()\nresult = tmp.sort_values('f0')", _SCOPE_NS)
+    return validate_candidate(
+        candidate,
+        original_report=report,
+        original_risk=risk,
+        namespace=_SCOPE_NS,
+        pipeline=pipe,
+        required_outputs=("result",),
+    )
+
+
+@pytest.mark.parametrize(
+    "candidate",
+    [
+        "def f():\n    result = df.sort_values('f0')\n    return result\nout = f()",
+        "async def f():\n    result = df.sort_values('f0')",
+        "class K:\n    result = df.sort_values('f0')",
+        "def f():\n    global result\n    result = df.sort_values('f0')\nf()",
+        "g = lambda: (result := df.sort_values('f0'))",
+        "out = [result for result in [df.sort_values('f0')]]",
+        "out = {result: 1 for result in ['f0']}",
+    ],
+    ids=[
+        "function",
+        "async-function",
+        "class",
+        "global-in-function",
+        "lambda",
+        "listcomp",
+        "dictcomp",
+    ],
+)
+def test_bindings_outside_the_notebook_scope_do_not_satisfy_a_required_output(
+    candidate: str,
+) -> None:
+    res = _validate_scope(candidate)
+    assert res.status == ValidationStatus.MISSING_REQUIRED_OUTPUT
+    assert "result" in " ".join(res.input_preservation.reasons)
+
+
+@pytest.mark.parametrize(
+    "candidate",
+    [
+        "if len(df) > 0:\n    result = df.sort_values('f0')\nelse:\n    result = df",
+        "for col in ['f0']:\n    result = df.sort_values(col)",
+        "while True:\n    result = df.sort_values('f0')\n    break",
+        "try:\n    result = df.sort_values('f0')\nexcept KeyError:\n    result = df",
+        "result, n = df.sort_values('f0'), 3",
+        "(result, *rest) = [df.sort_values('f0'), 1]",
+        "result = other = df.sort_values('f0')",
+        "if (result := df.sort_values('f0')) is not None:\n    pass",
+        "out = [(result := df.sort_values(c)) for c in ['f0']]",
+        "match 1:\n    case _:\n        result = df.sort_values('f0')",
+    ],
+    ids=[
+        "if",
+        "for",
+        "while",
+        "try",
+        "tuple",
+        "starred",
+        "chained",
+        "walrus",
+        "walrus-in-comprehension",
+        "match",
+    ],
+)
+def test_notebook_scope_bindings_satisfy_a_required_output(candidate: str) -> None:
+    res = _validate_scope(candidate)
+    assert res.status != ValidationStatus.MISSING_REQUIRED_OUTPUT
+    assert res.input_preservation.ok, res.input_preservation.reasons
+
+
+@pytest.mark.parametrize(
+    "candidate",
+    [
+        "result = df.sort_values('f0')\ndel result",
+        "result = df.sort_values('f0')\nn = 3\ndel n, result",
+        "result = df.sort_values('f0')\nn = 3\ndel (n, result)",
+        "result = df.sort_values('f0')\ndel [result]",
+        "result = df.sort_values('f0')\nif len(df) > 0:\n    del result",
+        "result = df.sort_values('f0')\nfor col in ['f0']:\n    del result\n    result = df",
+        "result = df.sort_values('f0')\ntry:\n    del result\nexcept NameError:\n    pass",
+        "result = df.sort_values('f0')\ndel result\nif len(df) > 0:\n    result = df",
+        "result = df.sort_values('f0')\ndef f():\n    global result\n    del result",
+        "result = df.sort_values('f0')\ndef f():\n    global result\n    del result\nresult = df",
+    ],
+    ids=[
+        "assign-then-del",
+        "tuple-del",
+        "parenthesized-tuple-del",
+        "list-del",
+        "del-in-if",
+        "del-and-rebind-in-loop",
+        "del-in-try",
+        "conditional-rebind-after-del",
+        "global-del-in-function",
+        "global-del-in-function-then-rebind",
+    ],
+)
+def test_deleted_required_output_is_not_produced(candidate: str) -> None:
+    res = _validate_scope(candidate)
+    assert res.status == ValidationStatus.MISSING_REQUIRED_OUTPUT
+    assert "result" in " ".join(res.input_preservation.reasons)
+
+
+@pytest.mark.parametrize(
+    "candidate",
+    [
+        "result = df.sort_values('f0')\ndel result\nresult = df.sort_values('f0')",
+        "result = df.sort_values('f0'); del result; result = df.sort_values('f0')",
+        "result = df.sort_values('f0')\ndef f():\n    result = 1\n    del result",
+        "result = df.sort_values('f0')\ndel result['f0']",
+        "tmp = df.copy()\nresult = tmp.sort_values('f0')\ndel tmp",
+    ],
+    ids=[
+        "rebind-after-del",
+        "rebind-after-del-same-line",
+        "function-local-del",
+        "subscript-del",
+        "del-of-an-intermediate",
+    ],
+)
+def test_required_output_that_survives_deletions_is_produced(candidate: str) -> None:
+    res = _validate_scope(candidate)
+    assert res.status != ValidationStatus.MISSING_REQUIRED_OUTPUT
+    assert res.input_preservation.ok, res.input_preservation.reasons

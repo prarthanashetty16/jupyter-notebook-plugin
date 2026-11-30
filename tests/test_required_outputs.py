@@ -18,7 +18,7 @@ from nexus.ai_context import classify_outputs
 from nexus.ai_validate import ValidationStatus
 from nexus.demo_support import make_retail_data
 from nexus.extension import get_session
-from nexus.session import OptimizationLifecycleStatus
+from nexus.session import OptimizationLifecycleStatus, locate_downstream
 
 DEMO_CELL = (
     "work = orders.copy()\n"
@@ -103,8 +103,103 @@ def test_multiple_assignments_use_the_final_binding():
     assert set(out.required) == {"y", "z"} and out.intermediate == ("x",)
 
 
-def test_unparseable_cell_requires_nothing():
-    assert classify_outputs("def (").required == {}
+def test_unparseable_cell_is_an_incomplete_classification_not_an_empty_one():
+    out = classify_outputs("def (")
+    assert out.complete is False
+    assert "could not be parsed" in out.failure and "SyntaxError" in out.failure
+    ok = classify_outputs("tmp = df.copy()\nout = tmp.sort_values('a')")
+    assert ok.complete is True and ok.failure == ""
+
+
+def test_nested_bindings_are_recognised_and_kept_conservatively():
+    # Bound only inside a loop body, consumed only inside that loop: its final value may be a
+    # result of the cell, so it is required (it was previously invisible to the classifier).
+    src = "for c in cols:\n    tmp = df[c] * 2\n    acc = acc + tmp\n"
+    out = classify_outputs(src)
+    assert set(out.required) == {"c", "tmp", "acc"} and out.intermediate == ()
+    # Branches, while, with, try/except/else/finally, match and walrus all bind.
+    src = (
+        "if flag:\n    a = df.copy()\nelse:\n    a = df.head()\n"
+        "while n:\n    b = n\n    n = n - 1\n"
+        "with open(p) as fh:\n    c = fh.read()\n"
+        "try:\n    d = g()\nexcept ValueError as err:\n    e = 1\nelse:\n    f = 2\n"
+        "finally:\n    h = 3\n"
+        "match cmd:\n    case [x, *rest]:\n        y = x\n    case {'k': v, **others}:\n"
+        "        y = v\n"
+        "if (w := len(df)) > 0:\n    pass\n"
+    )
+    out = classify_outputs(src)
+    assert list(out.required) == [
+        "a", "b", "n", "fh", "c", "d", "e", "f", "h", "x", "rest", "y", "v", "others", "w"
+    ]  # fmt: skip
+    assert "err" not in out.required  # ``except ... as err`` is unbound after the handler
+    # Function, class, lambda and comprehension scopes do not bind cell names.
+    src = "def f():\n    local = 1\nclass K:\n    attr = 2\nsq = [i * i for i in range(3)]"
+    assert list(classify_outputs(src).required) == ["sq"]
+
+
+def test_nested_binding_consumed_by_a_later_statement_is_an_intermediate():
+    src = "if flag:\n    work = df.dropna()\nelse:\n    work = df\nres = work.sum()"
+    out = classify_outputs(src)
+    assert out.intermediate == ("work",) and set(out.required) == {"res"}
+    # ...unless a later binding in a nested block leaves its final value unread
+    src = "work = df.copy()\nres = work.sum()\nif flag:\n    work = df.dropna()"
+    out = classify_outputs(src)
+    assert set(out.required) == {"work", "res"} and out.intermediate == ()
+
+
+def test_multiple_nested_assignments_use_the_final_enclosing_statement():
+    src = "tmp = df.copy()\nfor c in cols:\n    tmp = tmp.assign(**{c: 1})\nout = tmp.sum()"
+    out = classify_outputs(src)
+    assert out.intermediate == ("tmp",) and set(out.required) == {"c", "out"}
+    # deterministic, source-ordered output
+    assert classify_outputs(src) == out
+
+
+def test_unknown_later_cells_keep_every_bound_name():
+    out = classify_outputs("tmp = df.copy()\nout = tmp.sort_values('a')", None)
+    assert out.complete and out.intermediate == ()
+    assert set(out.required) == {"tmp", "out"}
+    assert "could not be identified" in out.required["tmp"]
+
+
+def test_unparseable_later_cell_counts_every_identifier_as_read():
+    out = classify_outputs("tmp = df.copy()\nout = tmp.sort_values('a')", ["!ls\nprint(tmp"])
+    assert out.required["tmp"] == "read by a later cell"
+
+
+# --- notebook history matching --------------------------------------------------------------
+
+T = "tmp = orders.copy()\nout = tmp.sort_values('amount')"
+
+
+def test_locate_downstream_uses_the_position_not_the_last_matching_entry():
+    # [0] unused, [1] target, [2] reads tmp, [3] an identical re-run that was NOT analysed
+    hist = ["", T, "n = len(tmp)", T]
+    assert locate_downstream(hist, T, 1, from_preview=False) == ("n = len(tmp)", T)
+    # an overlapping later entry (the target inside a string) is not mistaken for the target
+    hist = ["", T, "n = len(tmp)", f'notes = """{T}\n"""']
+    assert locate_downstream(hist, T, 1, from_preview=False)[0] == "n = len(tmp)"
+    # a front end that stores the input before pre_run_cell: the entry is one slot earlier
+    late = locate_downstream(["", T, "n = len(tmp)"], T, 2, from_preview=False)
+    assert late == ("n = len(tmp)",)
+
+
+def test_locate_downstream_preview_and_line_endings():
+    hist = ["", "%%nexus\r\n" + T.replace("\n", "\r\n") + "\n", "%nexus optimize", "print(out)"]
+    assert locate_downstream(hist, T, 2, from_preview=True) == ("print(out)",)
+    # a %%nexus entry is not the target of an ordinary run, and vice versa
+    assert locate_downstream(["", "%%nexus\n" + T, "x"], T, 1, from_preview=False) is None
+    assert locate_downstream(["", T, "x"], T, 2, from_preview=True) is None
+
+
+def test_locate_downstream_fails_safe_when_unmatched():
+    # nothing stored since the analysis: no later cell can exist
+    assert locate_downstream(["", "a = 1"], T, 2, from_preview=False) == ()
+    # later entries exist but the target's own entry is not where it must be: unknown
+    assert locate_downstream(["", "a = 1", "b = tmp"], T, 1, from_preview=False) is None
+    assert locate_downstream(["", T, "x"], T, None, from_preview=False) is None
+    assert locate_downstream(["", "x" + T, "y"], T, 1, from_preview=False) is None
 
 
 # --- live %nexus optimize -------------------------------------------------------------------
@@ -258,3 +353,105 @@ def test_same_cell_without_downstream_reader_still_allows_removing_work(shell):
         "best = ranked.drop_duplicates(['customer_id'])",
     )
     assert get_session(shell).last_optimization.validation.input_preservation.ok
+
+
+# --- fail-safe classification and history matching in %nexus optimize ----------------------
+
+
+def test_malformed_source_refuses_optimization_without_calling_the_model(shell):
+    import dataclasses
+
+    shell.run_cell("tmp = orders.copy()\nout = tmp.sort_values('amount')")
+    session = get_session(shell)
+    session.target = dataclasses.replace(session.target, source="out = tmp.sort_values(")
+    with patch("urllib.request.urlopen") as mock_open:
+        out = session.optimize_last_cell()
+    mock_open.assert_not_called()
+    assert "output classification failed" in out
+    assert "Optimization was not attempted" in out
+    assert session.last_optimization is None
+    assert "nothing to approve" in session.approve(insert=True)
+
+
+def test_repeated_identical_cell_does_not_hide_a_downstream_reader(shell):
+    session = get_session(shell)
+    shell.run_cell(T, store_history=True)
+    shell.run_cell("n_rows = len(tmp)", store_history=True)
+    shell.run_cell("%nexus off", store_history=True)
+    shell.run_cell(T, store_history=True)  # same source again, not analysed: target unchanged
+    shell.run_cell("%nexus on", store_history=True)
+    _optimize(shell, "out = orders.sort_values('amount')")
+    v = session.last_optimization.validation
+    assert v.status == ValidationStatus.MISSING_REQUIRED_OUTPUT
+    assert "tmp" in " ".join(v.input_preservation.reasons)
+
+
+def test_overlapping_later_source_does_not_hide_a_downstream_reader(shell):
+    session = get_session(shell)
+    shell.run_cell(T, store_history=True)
+    shell.run_cell("n_rows = len(tmp)", store_history=True)
+    shell.run_cell(f'notes = """{T}\n"""', store_history=True)  # contains T, no operation
+    assert session.target.source == T
+    _optimize(shell, "out = orders.sort_values('amount')")
+    v = session.last_optimization.validation
+    assert v.status == ValidationStatus.MISSING_REQUIRED_OUTPUT
+    assert "tmp" in " ".join(v.input_preservation.reasons)
+
+
+def test_unmatched_history_keeps_every_output(shell):
+    session = get_session(shell)
+    shell.run_cell(T)  # analysed but not stored in history
+    shell.run_cell("x_other = 1", store_history=True)  # a later entry exists
+    assert session._downstream_sources(session.target) is None
+    _optimize(shell, "out = orders.sort_values('amount')")
+    v = session.last_optimization.validation
+    assert v.status == ValidationStatus.MISSING_REQUIRED_OUTPUT
+    assert "tmp" in " ".join(v.input_preservation.reasons)
+
+
+def test_candidate_binding_required_outputs_through_a_tuple_target_is_accepted(shell):
+    shell.run_cell("%%nexus\n" + DEMO_CELL)
+    _optimize(
+        shell,
+        "per_store_qty, best = (\n"
+        "    orders.groupby('store_id')['quantity'].sum(),\n"
+        "    orders.sort_values('amount').drop_duplicates(['customer_id']),\n"
+        ")",
+    )
+    assert get_session(shell).last_optimization.validation.input_preservation.ok
+
+
+def test_required_output_bound_only_in_a_function_blocks_approval_and_insertion(shell):
+    shell.run_cell("%%nexus\n" + DEMO_CELL)
+    session = get_session(shell)
+    _optimize(
+        shell,
+        "def f():\n"
+        "    per_store_qty = orders.groupby('store_id')['quantity'].sum()\n"
+        "    return per_store_qty\n"
+        "f()\n"
+        "best = orders.sort_values('amount').drop_duplicates(['customer_id'])",
+    )
+    v = session.last_optimization.validation
+    assert v.status == ValidationStatus.MISSING_REQUIRED_OUTPUT
+    assert "per_store_qty" in " ".join(v.input_preservation.reasons)
+    plain, insert, inserted = _approval_attempts(shell)
+    assert "approval refused" in plain and "approval refused" in insert
+    assert inserted == []
+
+
+def test_deleted_required_output_blocks_approval_and_insertion(shell):
+    shell.run_cell("%%nexus\n" + DEMO_CELL)
+    session = get_session(shell)
+    _optimize(
+        shell,
+        "per_store_qty = orders.groupby('store_id')['quantity'].sum()\n"
+        "best = orders.sort_values('amount').drop_duplicates(['customer_id'])\n"
+        "del per_store_qty",
+    )
+    v = session.last_optimization.validation
+    assert v.status == ValidationStatus.MISSING_REQUIRED_OUTPUT
+    assert "per_store_qty" in " ".join(v.input_preservation.reasons)
+    plain, insert, inserted = _approval_attempts(shell)
+    assert "approval refused" in plain and "approval refused" in insert
+    assert inserted == []

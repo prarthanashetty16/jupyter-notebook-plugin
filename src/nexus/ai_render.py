@@ -54,13 +54,22 @@ def _dropped_names(original_source: str, candidate: str) -> list[str]:
     return [n for n in assigned_outputs(original_source) if n not in cand]
 
 
-def _dropped_lines(original_source: str, candidate: str) -> list[str]:
-    dropped = _dropped_names(original_source, candidate)
+def _dropped_lines(
+    original_source: str, candidate: str, validation: CandidateValidationResult | None = None
+) -> list[str]:
+    """Advisory line for removed intermediates; required outputs are reported (and blocked) by
+    the input/output preservation check instead, so they are not repeated here."""
+    import re
+
+    reasons = " ".join(validation.input_preservation.reasons) if validation is not None else ""
+    dropped = [
+        n for n in _dropped_names(original_source, candidate) if not re.search(rf"\b{n}\b", reasons)
+    ]
     if not dropped:
         return []
     return [
-        f"  WARNING: the alternative no longer assigns {', '.join(dropped)}; "
-        "a later cell that reads them would fail."
+        f"  WARNING: the alternative no longer assigns {', '.join(dropped)} (treated as "
+        "intermediate); a later cell that reads them would fail."
     ]
 
 
@@ -122,7 +131,7 @@ def format_optimization_report(
     if not validation.input_preservation.ok and validation.input_preservation.reasons:
         lines.append("  Input/output preservation: FAILED")
         lines.extend(f"    - {r}" for r in validation.input_preservation.reasons)
-    lines.extend(_dropped_lines(original_source, suggestion.alternative_code))
+    lines.extend(_dropped_lines(original_source, suggestion.alternative_code, validation))
 
     if comp is not None:
         alt = comp.alternative
