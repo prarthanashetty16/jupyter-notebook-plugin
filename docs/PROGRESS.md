@@ -2292,3 +2292,42 @@ display, trigger and AI layers; the estimates and risk classes are unchanged.
   `tests/test_ui_views.py`.
 - Open: the guard/fan-out decision (frozen); `*.ipynb` is git-ignored, so the demo needs `git add -f`; semantic
   equivalence of AI candidates remains unverified by design.
+
+### Demo readiness Phase 2: required outputs and in-sample evaluation
+
+- [x] Fix: `%nexus optimize` now passes required outputs to `validate_candidate`. Before, it passed none, so a Qwen
+  candidate that dropped `per_store_qty` was STATIC_CHECKS_PASSED and eligible. `ai_context.classify_outputs` marks a
+  name as required when a later cell in the input history reads it, when its final value is never read inside the
+  cell, or when the cell's trailing expression displays it. Other names are intermediates (`tmp`, `work`), and
+  candidates may drop them (an advisory warning is shown). A missing required output gives MISSING_REQUIRED_OUTPUT,
+  which is not eligible for approval or insertion. The lifecycle states are unchanged. 9 tests were added in
+  `tests/test_required_outputs.py`. In the live demo run, Qwen again omitted `per_store_qty` and the candidate was
+  blocked.
+- [x] Evaluation: a prediction-only rerun of the dev-v5 measurements on mains power
+  (`benchmarks/results/dev-v5-repredict-p2`, 646 of 646 predictions ok, commit 634ce46). Run
+  `python -m benchmarks.phase2_accuracy <dir> --out docs/benchmarks/phase2-accuracy --candidates`. All results are
+  IN-SAMPLE. The time figures are training-fit figures: 323 of the 360 dev-v5 points are byte-identical to
+  `phase6-dev-mains`, the time calibration's fit data.
+- [x] Tests: 1036 passed, 1 skipped, and the same 2 failures as the baseline (matplotlib is missing, and the
+  dry-run memory-hog test fails). The frozen-file check reports no problems.
+- Open: held-out val-v5 and test-v2 have not been run. Risk labels use simulated limits. The candidate metrics come
+  from 24 stored Phase 7 candidates. A required output that is also read later in the same cell, with no later cell
+  run yet, is still treated as an intermediate.
+
+### Demo readiness Phase 3: final regression and demo verification
+
+- [x] UNKNOWN_COVERAGE candidates are now blocking. Static checks pass, but the resource comparison is incomplete, so
+  neither `%nexus approve` nor `%nexus approve insert` accepts them, and `%nexus candidate` says why. 4 tests were
+  added, covering both approval commands, the same-cell-plus-downstream `work` case, and legitimate `work` removal.
+  Trade-off on the 24 stored Phase 7 candidates: false acceptance goes from 25% to 0%, but false rejection goes from
+  0% to 40% (8 of 20 equivalent candidates have incomplete coverage).
+- [x] Tests: 1040 passed, 1 skipped, and the 2 known failures. In 1 of 2 full runs,
+  `test_controller::test_the_pipeline_uses_the_controller_and_records_the_decision` also failed. It passed 3 of 3
+  times in isolation and in the second full run; it depends on free RAM and the time budget, and its code (frozen) was
+  not changed. `ruff check .` is clean and the freeze check reports no problems.
+- [x] Demo: copies of the notebook ran in a fresh kernel with no errors for both models (Qwen 2.5 Coder 7B: 103 s;
+  Llama 3.2 3B: 49 s). Qwen's candidate dropped `per_store_qty` and was blocked as MISSING_REQUIRED_OUTPUT. Llama's
+  candidate was STATIC_CHECKS_PASSED and READY. `%nexus approve insert` was checked over the kernel protocol: it gives
+  one `set_next_input` payload with `replace: false`, the code is not executed, and a stale candidate gives no payload.
+  The visual JupyterLab click-through still has to be done by hand. The repository notebook was left clean (no
+  outputs, no execution counts, sources identical to HEAD).
