@@ -1,0 +1,18 @@
+- 2026-11-22 15:31:26 | RUN held-out multicell | frozen {'frozen_tag': 'models-frozen-v2', 'frozen_commit': '1f081246783867d19932aad7ab9f3fa966ad1034', 'head': '1ec71678bc93426e4ff8d9019c776717003c3344'} | profile {'profile_id': '987c455be3cc', 'profile_timestamp': '2026-11-18 22:14:17', 'reference_profile_id': '987c455be3cc', 'power': 'mains', 'profile_mode': 'first invocation: reference machine: reference profile', 'heldout_profile': {'profile_id': '987c455be3cc', 'profile_file_sha256': '6aee3ab56de9b288de90b75f15c7beb42e76e471f0c2cedbef4e289751729429', 'profile_timestamp': '2026-11-18 22:14:17', 'pinned_at': '2026-11-22 15:31:26', 'mode': 'reference machine: reference profile'}} | reason: Phase 6c held-out check of the cell model
+- 2026-11-22 15:33:09 | EVALUATE held-out multicell | reason: Phase 6c held-out check of the cell model
+- 2026-11-22 15:39:13 | EVALUATE held-out multicell | reason: formatting fix only, no re-measurement
+- 2026-11-22 15:39:13 | READ stored held-out multicell rows + prediction-only Tier 1 re-run on the held-out inputs (no measurement; 22/22 reproduce the stored estimates) | reason: information only (risk class of uncovered cells, read_csv term check, argument error shares); these cells are dev data since the held-out evaluation
+- 2026-11-23 02:06:27 | READ stored former held-out multicell rows (dev since 2026-11-22) | reason: Phase 7b dev evaluation of the v3 working tree (prediction only, no measurement)
+- 2026-11-23 09:19:46 | READ stored former held-out multicell rows (dev since 2026-11-22) | reason: Phase 7b dev evaluation of the v3 working tree (prediction only, no measurement)
+- 2026-11-23 10:28:23 | READ stored former held-out multicell rows (dev since 2026-11-22) | reason: Phase 7c item 1, risk class of cells with uncovered operations (prediction only)
+- 2026-11-24 14:44:46 | READ consumed held-out multicell rows (dev data), LOGGED RETROACTIVELY | the v4 item C calibration preview (`benchmarks.upper_calibration`, tree f2e19cc+992d4e1cc143) read the stored v1 / v2 / v3 held-out results (all consumed, dev) earlier today before this logging was wired in; prediction only, no measurement |
+- 2026-11-24 14:56:18 | READ consumed held-out multicell v1 rows (dev data) | reason: v4 item C: upper-bound calibration residuals (dev)
+- 2026-11-24 15:05:13 | READ consumed held-out multicell v1 rows (dev data) | reason: v4 item C: upper-bound calibration residuals (dev)
+- 2026-11-24 15:10:55 | READ consumed held-out multicell v1 rows (dev data) | reason: v4 item dev evaluation (prediction only)
+- 2026-11-24 15:20:15 | READ consumed held-out multicell v1 rows (dev data) | reason: v4 item C: upper-bound calibration residuals (dev)
+- 2026-11-24 15:25:45 | READ consumed held-out multicell v1 rows (dev data) | reason: v4 item dev evaluation (prediction only)
+- 2026-11-24 15:30:54 | READ consumed held-out multicell v1 rows (dev data) | reason: v4 item C: upper-bound calibration residuals (dev)
+- 2026-11-24 15:48:55 | READ consumed held-out multicell v1 rows (dev data) | reason: v4 item C: upper-bound calibration residuals (dev)
+- 2026-11-24 15:53:56 | READ consumed held-out multicell v1 rows (dev data) | reason: v4 item dev evaluation (prediction only)
+- 2026-11-25 13:00:58 | READ consumed held-out multicell v1 rows (dev data) | reason: v4 item C: upper-bound calibration residuals (dev)
+- 2026-11-25 13:05:59 | READ consumed held-out multicell v1 rows (dev data) | reason: v4 item C: upper-bound calibration residuals (dev)

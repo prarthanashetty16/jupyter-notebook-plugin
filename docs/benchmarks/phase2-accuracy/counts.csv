@@ -1,0 +1,3 @@
+tier,actual_points,ok_actuals,pred_ok,with_estimate,ram_valid,ram_censored,ram_excluded,time_valid,time_censored,time_excluded
+0,360,322,323,323,283,39,0,211,92,19
+1,360,322,323,323,283,39,0,211,92,19

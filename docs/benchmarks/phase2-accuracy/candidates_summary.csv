@@ -1,0 +1,4 @@
+configuration,candidates,invalid,invalid_rejected,invalid_rejection_rate_pct,false_acceptance_rate_pct,false_rejection_rate_pct,eligible
+before_fix,24,4,1,25.0,75.0,0.0,23
+phase2,24,4,3,75.0,25.0,0.0,21
+current,24,4,4,100.0,0.0,40.0,12
