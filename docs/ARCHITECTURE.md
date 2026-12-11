@@ -1,7 +1,7 @@
 # Architecture
 
 NEXUS analyzes a cell before IPython executes it. Its estimate describes incremental peak RAM and a coarse wall-time
-range; it is not a live monitor and does not alter the user's code.
+range. After execution, the session records elapsed time and post-cell RSS for the dashboard.
 
 ```mermaid
 flowchart TD
@@ -11,12 +11,13 @@ flowchart TD
     D --> E[Model registry]
     E --> F[Tier 0 closed-form estimate]
     E --> G[Tier 1 bounded read-only statistics]
-    E --> H[Tier 2 opt-in safe dry run]
+    E --> H[Tier 2 experimental opt-in dry run]
     F --> I[Cell-level peak and liveness]
     G --> I
     H --> I
     I --> J[Risk classification]
-    J --> K[Plain-text estimate / alert]
+    J --> K[Notebook estimate and alert]
+    K --> Q[IPython post-run time and RSS]
     J --> L[Rule-based suggestions]
     L --> M[Virtual-state re-estimate]
     M --> N[User chooses; source is not executed]

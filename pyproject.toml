@@ -36,7 +36,6 @@ dependencies = [
 Homepage = "https://github.com/prarthanashetty16/jupyter-notebook-plugin"
 Repository = "https://github.com/prarthanashetty16/jupyter-notebook-plugin"
 Issues = "https://github.com/prarthanashetty16/jupyter-notebook-plugin/issues"
-Changelog = "https://github.com/prarthanashetty16/jupyter-notebook-plugin/blob/v4-dev/CHANGELOG.md"
 
 [project.optional-dependencies]
 dev = [
@@ -96,5 +95,9 @@ ignore = [
 extend-ignore-names = ["visit_*"]
 
 [tool.ruff.format]
+exclude = [
+    "docs/benchmarks/phase8/probes/**",  # archived scripts kept as measured
+    "src/nexus/models/v4_easy.py",  # byte-checked by models-frozen-v4
+]
 quote-style = "double"
 indent-style = "space"

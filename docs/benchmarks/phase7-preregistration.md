@@ -106,7 +106,7 @@ non-determinism is the 0.2 s Tier 1 gate:
 *Change.* A fixed sample size per call (`min(rows, 200_000)`) and a seed mixed with a hash of the cell source. The gate is
 decided by a deterministic prediction of the statistics cost (per-row cost from the machine profile x sample rows), not by
 live timing. The hard deadline stays as the safety net. Every fallback is shown ("statistics skipped: <reason>") and
-recorded. **The 250 ms analysis ceiling is not raised (CLAUDE.md).**
+recorded. **The 250 ms analysis ceiling remains in force for this protocol.**
 
 *Dev success:* 10 fresh-process repeats on >= 30 dev inputs (all Tier 1 operations, sizes up to 10M rows, 16 cores and 2
 contended cores, mains). The tier decision must be identical across the repeats of every input unless the hard deadline

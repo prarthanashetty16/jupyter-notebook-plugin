@@ -65,7 +65,7 @@ I have seen no val-v5 or test-v2 value, no v4 held-out group (none exists) and n
   * the risk-v2 C3 policy;
   * the time buckets;
   * the time calibration artifact `calibration-v1.json` (not refitted);
-  * the 250 ms analysis ceiling (CLAUDE.md).
+  * the existing 250 ms analysis ceiling.
 
   The displayed `high` changes only through item C. Displayed `low` / `expected` keep policy B.
 * **Regression rule (every change, on all dev data).** As in Phase 6c / 7b: RAM above_high per operation and tier must not
@@ -214,7 +214,7 @@ reverted, so v3 still selects the tier by live timing.
 * The statistics work is bounded by construction (row and column caps), so the dev worst case on the reference machine
   fits the budget.
 * No live timing decides the tier. The hard deadline stays only as the interceptor's fail-safe: when it fires, NEXUS shows
-  NOTHING for that cell (silence, per CLAUDE.md), never a Tier 0 fallback. Every firing is recorded.
+  no output for that cell and no Tier 0 fallback under this protocol. Every firing is recorded.
 * **A firing counts as NOT ESTIMATED in every coverage metric:** the dev target, the Phase 8b held-out coverage, and the
   reported shares. The cell stays in the denominator.
 

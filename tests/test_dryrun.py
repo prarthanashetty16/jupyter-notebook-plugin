@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import multiprocessing
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -248,6 +249,23 @@ def test_a_memory_hog_is_killed_at_the_cap(tmp_path):
         10 * 2**20,
     )
     assert out["status"] == "memory_limit"  # an interpreter with pandas is far above 10 MiB
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="requires the Windows lifetime peak counter")
+def test_windows_rejects_peak_over_cap_when_child_finishes_before_first_poll(tmp_path, monkeypatch):
+    popen = subprocess.Popen
+
+    def completed_child(*args, **kwargs):
+        process = popen(*args, **kwargs)
+        process.wait(timeout=60)
+        return process
+
+    monkeypatch.setattr(dryrun.subprocess, "Popen", completed_child)
+    spec = _spec(tmp_path, {"df": pd.DataFrame({"f": [1.0]})}, RECIPE)
+    out = dryrun.run_child(spec, tmp_path / "s.json", 60, 10 * 2**20)
+
+    assert json.loads(Path(spec["result"]).read_text())["status"] == "ok"
+    assert out["status"] == "memory_limit"
 
 
 def test_a_crashing_child_is_reported_not_raised(tmp_path):

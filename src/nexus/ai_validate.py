@@ -214,9 +214,7 @@ class _SafetyVisitor(ast.NodeVisitor):
         for alias in node.names:
             root = alias.name.split(".", 1)[0]
             if root in _DISALLOWED_MODULES:
-                self.violations.append(
-                    f"line {node.lineno}: disallowed import {alias.name!r}"
-                )
+                self.violations.append(f"line {node.lineno}: disallowed import {alias.name!r}")
         self.generic_visit(node)
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
@@ -231,9 +229,7 @@ class _SafetyVisitor(ast.NodeVisitor):
     def visit_Call(self, node: ast.Call) -> None:
         func = node.func
         if isinstance(func, ast.Name) and func.id in _DISALLOWED_BUILTINS:
-            self.violations.append(
-                f"line {node.lineno}: disallowed call {func.id}()"
-            )
+            self.violations.append(f"line {node.lineno}: disallowed call {func.id}()")
         elif isinstance(func, ast.Attribute):
             if func.attr in _DISALLOWED_ATTR_CALLS:
                 self.violations.append(
@@ -319,12 +315,14 @@ def _external_inputs_from_source(
         if isinstance(stmt, ast.Assign):
             rhs_loaded = _names_loaded(stmt.value)
             for tgt in stmt.targets:
-                if isinstance(tgt, ast.Name) and tgt.id not in rhs_loaded and tgt.id not in inspected:
+                if (
+                    isinstance(tgt, ast.Name)
+                    and tgt.id not in rhs_loaded
+                    and tgt.id not in inspected
+                ):
                     assigned_first.add(tgt.id)
     known = inspected | {
-        k
-        for k, v in namespace.items()
-        if not k.startswith("_") and type(v).__name__ != "module"
+        k for k, v in namespace.items() if not k.startswith("_") and type(v).__name__ != "module"
     }
     return (loaded & known) - assigned_first
 
@@ -354,7 +352,11 @@ def _check_assign_target(
 def _iter_assignments(node: ast.AST) -> list[tuple[ast.Name, ast.AST]]:
     if isinstance(node, ast.Assign):
         return [(t, node.value) for t in node.targets if isinstance(t, ast.Name)]
-    if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
+    if (
+        isinstance(node, ast.AnnAssign)
+        and isinstance(node.target, ast.Name)
+        and node.value is not None
+    ):
         return [(node.target, node.value)]
     return []
 
@@ -379,7 +381,9 @@ def _collect_preservation_issues(
             assigned.add(node.target.id)
         elif isinstance(node, ast.Delete):
             for tgt in node.targets:
-                if isinstance(tgt, ast.Name) and (tgt.id in external_inputs or tgt.id not in assigned):
+                if isinstance(tgt, ast.Name) and (
+                    tgt.id in external_inputs or tgt.id not in assigned
+                ):
                     status = status or ValidationStatus.INPUT_REASSIGNMENT
                     reasons.append(f"line {node.lineno}: unexpected deletion of {tgt.id!r}")
     return status, reasons, assigned
@@ -481,9 +485,7 @@ def _compare_summaries(
     alternative: CellEstimateSummary,
 ) -> tuple[ResourceComparison, ValidationStatus]:
     orig_complete = (
-        original.total_operations > 0
-        and not original.partial
-        and original.ram_expected is not None
+        original.total_operations > 0 and not original.partial and original.ram_expected is not None
     )
     alt_complete = (
         alternative.total_operations > 0
@@ -514,9 +516,7 @@ def _compare_summaries(
     if original.time_expected is not None and alternative.time_expected is not None:
         time_savings = original.time_expected - alternative.time_expected
         time_pct = (
-            (time_savings / original.time_expected * 100.0)
-            if original.time_expected > 0
-            else 0.0
+            (time_savings / original.time_expected * 100.0) if original.time_expected > 0 else 0.0
         )
 
     improved = ram_savings > 0 or (

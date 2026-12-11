@@ -1,8 +1,6 @@
 """Tests for Phase 1 native Jupyter monitoring & risk-intelligence UI."""
 
 from __future__ import annotations
-from nexus.models.base import Estimate
-from nexus.risk import classify
 
 from unittest.mock import patch
 
@@ -12,8 +10,9 @@ from IPython.core.interactiveshell import InteractiveShell
 from traitlets.config import Config
 
 from nexus.extension import get_session
+from nexus.models.base import Estimate
 from nexus.pipeline import Pipeline
-from nexus.risk import RiskClass, RiskReport, assess
+from nexus.risk import RiskClass, RiskReport, assess, classify
 from nexus.ui import (
     NexusView,
     render_dashboard_html,
@@ -122,7 +121,7 @@ def test_uncertainty_pills_partial_coverage_and_rss_fallback() -> None:
     assert "LOW CONFIDENCE (0.50)" in html_out
     assert "not a guarantee of successful execution" in html_out
     # Live Kernel RSS should fall back to psutil even if report.resources.rss is None
-    assert "Live Kernel RSS</div><div class=\"nexus-value\">n/a</div>" not in html_out
+    assert 'Live Kernel RSS</div><div class="nexus-value">n/a</div>' not in html_out
 
     # Partial coverage case
     partial_risk = RiskReport(
@@ -141,13 +140,15 @@ def test_uncertainty_pills_partial_coverage_and_rss_fallback() -> None:
     assert "PARTIAL COVERAGE" in partial_html
     assert "LOW CONFIDENCE (0.45)" in partial_html
     assert "1/2 ops (partial)" in partial_html
+
+
 def test_high_risk_warning_renders_when_expected_ram_exceeds_headroom():
-    MB = 2**20
+    mb = 2**20
 
     estimate = Estimate(
-        ram_low=110 * MB,
-        ram_expected=120 * MB,
-        ram_high=150 * MB,
+        ram_low=110 * mb,
+        ram_expected=120 * mb,
+        ram_high=150 * mb,
         time_low=0.1,
         time_expected=0.5,
         time_high=1.0,
@@ -158,7 +159,7 @@ def test_high_risk_warning_renders_when_expected_ram_exceeds_headroom():
 
     risk = classify(
         [estimate],
-        headroom=100 * MB,
+        headroom=100 * mb,
     )
 
     assert risk.risk is RiskClass.HIGH_RISK

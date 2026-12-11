@@ -68,7 +68,9 @@ def test_unsafe_operations_rejected(unsafe_code: str) -> None:
 
 
 def test_lower_estimated_ram_passes_static_checks() -> None:
-    df = pd.DataFrame({"a": np.arange(5000, dtype=np.int64), "b": np.arange(5000, dtype=np.float64)})
+    df = pd.DataFrame(
+        {"a": np.arange(5000, dtype=np.int64), "b": np.arange(5000, dtype=np.float64)}
+    )
     ns = {"df": df}
     orig_src = "tmp = df.copy()\nout = tmp.sort_values('a')"
     pipe, report, risk = _analyze(orig_src, ns)

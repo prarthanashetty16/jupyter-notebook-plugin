@@ -291,8 +291,16 @@ def _build_drop_duplicates(size: str, seed: int, _wd: Path | None) -> dict[str, 
     n = _ROW_TIERS["drop_duplicates"][size]
     df = make_frame(
         DatasetConfig(
-            n_rows=n, n_int=2, n_float=2, n_object=2, n_category=1, n_datetime=0,
-            dup_rate=0.35, cardinality=0.2, distribution="real_like", seed=seed,
+            n_rows=n,
+            n_int=2,
+            n_float=2,
+            n_object=2,
+            n_category=1,
+            n_datetime=0,
+            dup_rate=0.35,
+            cardinality=0.2,
+            distribution="real_like",
+            seed=seed,
         )
     )
     return {"pd": pd, "df": df}
@@ -302,14 +310,28 @@ def _build_merge(size: str, seed: int, _wd: Path | None) -> dict[str, Any]:
     n = _ROW_TIERS["merge"][size]
     left = make_frame(
         DatasetConfig(
-            n_rows=n, n_int=2, n_float=1, n_object=1, n_category=0, n_datetime=0,
-            cardinality=max(10, n // 4), distribution="real_like", seed=seed,
+            n_rows=n,
+            n_int=2,
+            n_float=1,
+            n_object=1,
+            n_category=0,
+            n_datetime=0,
+            cardinality=max(10, n // 4),
+            distribution="real_like",
+            seed=seed,
         )
     )
     right = make_frame(
         DatasetConfig(
-            n_rows=max(100, n // 2), n_int=1, n_float=2, n_object=1, n_category=0, n_datetime=0,
-            cardinality=max(10, n // 4), distribution="real_like", seed=seed + 1,
+            n_rows=max(100, n // 2),
+            n_int=1,
+            n_float=2,
+            n_object=1,
+            n_category=0,
+            n_datetime=0,
+            cardinality=max(10, n // 4),
+            distribution="real_like",
+            seed=seed + 1,
         )
     ).drop_duplicates(subset=["k"])
     return {"pd": pd, "left": left, "right": right}
@@ -319,8 +341,16 @@ def _build_groupby(size: str, seed: int, _wd: Path | None) -> dict[str, Any]:
     n = _ROW_TIERS["groupby"][size]
     df = make_frame(
         DatasetConfig(
-            n_rows=n, n_int=2, n_float=2, n_object=1, n_category=1, n_datetime=0,
-            cardinality=0.05, null_rate=0.1, distribution="real_like", seed=seed,
+            n_rows=n,
+            n_int=2,
+            n_float=2,
+            n_object=1,
+            n_category=1,
+            n_datetime=0,
+            cardinality=0.05,
+            null_rate=0.1,
+            distribution="real_like",
+            seed=seed,
         )
     )
     return {"pd": pd, "df": df}
@@ -330,8 +360,15 @@ def _build_sort_values(size: str, seed: int, _wd: Path | None) -> dict[str, Any]
     n = _ROW_TIERS["sort_values"][size]
     df = make_frame(
         DatasetConfig(
-            n_rows=n, n_int=2, n_float=2, n_object=1, n_category=0, n_datetime=0,
-            null_rate=0.05, distribution="real_like", seed=seed,
+            n_rows=n,
+            n_int=2,
+            n_float=2,
+            n_object=1,
+            n_category=0,
+            n_datetime=0,
+            null_rate=0.05,
+            distribution="real_like",
+            seed=seed,
         )
     )
     return {"pd": pd, "df": df}
@@ -341,8 +378,15 @@ def _build_read_csv(size: str, seed: int, work_dir: Path | None) -> dict[str, An
     n = _ROW_TIERS["read_csv"][size]
     df = make_frame(
         DatasetConfig(
-            n_rows=n, n_int=2, n_float=2, n_object=2, n_category=0, n_datetime=0,
-            null_rate=0.05, distribution="real_like", seed=seed,
+            n_rows=n,
+            n_int=2,
+            n_float=2,
+            n_object=2,
+            n_category=0,
+            n_datetime=0,
+            null_rate=0.05,
+            distribution="real_like",
+            seed=seed,
         )
     )
     base_dir = work_dir if work_dir is not None else Path(tempfile.gettempdir())
@@ -356,8 +400,15 @@ def _build_astype(size: str, seed: int, _wd: Path | None) -> dict[str, Any]:
     n = _ROW_TIERS["astype"][size]
     df = make_frame(
         DatasetConfig(
-            n_rows=n, n_int=2, n_float=2, n_object=2, n_category=0, n_datetime=0,
-            cardinality=0.02, distribution="real_like", seed=seed,
+            n_rows=n,
+            n_int=2,
+            n_float=2,
+            n_object=2,
+            n_category=0,
+            n_datetime=0,
+            cardinality=0.02,
+            distribution="real_like",
+            seed=seed,
         )
     )
     return {"pd": pd, "df": df}
@@ -368,7 +419,12 @@ def _build_concat(size: str, seed: int, _wd: Path | None) -> dict[str, Any]:
     frames = [
         make_frame(
             DatasetConfig(
-                n_rows=n, n_int=2, n_float=2, n_object=1, n_category=0, n_datetime=0,
+                n_rows=n,
+                n_int=2,
+                n_float=2,
+                n_object=1,
+                n_category=0,
+                n_datetime=0,
                 seed=seed + i,
             )
         )
@@ -396,8 +452,14 @@ def _build_copy(size: str, seed: int, _wd: Path | None) -> dict[str, Any]:
     n = _ROW_TIERS["copy"][size]
     df = make_frame(
         DatasetConfig(
-            n_rows=n, n_int=2, n_float=2, n_object=2, n_category=1, n_datetime=0,
-            distribution="real_like", seed=seed,
+            n_rows=n,
+            n_int=2,
+            n_float=2,
+            n_object=2,
+            n_category=1,
+            n_datetime=0,
+            distribution="real_like",
+            seed=seed,
         )
     )
     return {"pd": pd, "df": df}
@@ -407,8 +469,15 @@ def _build_fillna_dropna(size: str, seed: int, _wd: Path | None) -> dict[str, An
     n = _ROW_TIERS["fillna_dropna"][size]
     df = make_frame(
         DatasetConfig(
-            n_rows=n, n_int=1, n_float=2, n_object=2, n_category=0, n_datetime=0,
-            null_rate=0.25, null_pattern="clustered", seed=seed,
+            n_rows=n,
+            n_int=1,
+            n_float=2,
+            n_object=2,
+            n_category=0,
+            n_datetime=0,
+            null_rate=0.25,
+            null_pattern="clustered",
+            seed=seed,
         )
     )
     return {"pd": pd, "df": df}
@@ -418,8 +487,16 @@ def _build_value_counts(size: str, seed: int, _wd: Path | None) -> dict[str, Any
     n = _ROW_TIERS["value_counts"][size]
     df = make_frame(
         DatasetConfig(
-            n_rows=n, n_int=1, n_float=1, n_object=2, n_category=0, n_datetime=0,
-            cardinality=0.1, null_rate=0.05, distribution="real_like", seed=seed,
+            n_rows=n,
+            n_int=1,
+            n_float=1,
+            n_object=2,
+            n_category=0,
+            n_datetime=0,
+            cardinality=0.1,
+            null_rate=0.05,
+            distribution="real_like",
+            seed=seed,
         )
     )
     return {"pd": pd, "df": df}

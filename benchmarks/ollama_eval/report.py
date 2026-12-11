@@ -79,10 +79,7 @@ def write_json_report(
         "config": config,
         "environment": environment or collect_environment_metadata(),
         "summary": asdict(summary),
-        "workloads": [
-            {**asdict(r), "outcome": r.outcome.value}
-            for r in rows
-        ],
+        "workloads": [{**asdict(r), "outcome": r.outcome.value} for r in rows],
         "limitations": [
             WINDOWS_ISOLATION_LIMITATIONS,
             SAMPLING_LIMITATION_NOTE,

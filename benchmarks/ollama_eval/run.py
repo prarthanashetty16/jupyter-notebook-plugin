@@ -44,11 +44,7 @@ def _resolve_client(
     *, use_ollama: bool, model: str | None, client: OllamaClient | None
 ) -> OllamaClient:
     if client is not None:
-        return (
-            OllamaClient(replace(client.config, model=model))
-            if model is not None
-            else client
-        )
+        return OllamaClient(replace(client.config, model=model)) if model is not None else client
     if not use_ollama:
         return OllamaClient(OllamaConfig(enabled=False))
     cfg = OllamaConfig.from_env()
@@ -56,9 +52,7 @@ def _resolve_client(
         cfg = replace(cfg, model=model)
     used = OllamaClient(cfg)
     if not used.config.enabled:
-        raise RuntimeError(
-            "Ollama is disabled (set NEXUS_OLLAMA_ENABLED=true or pass --no-ollama)"
-        )
+        raise RuntimeError("Ollama is disabled (set NEXUS_OLLAMA_ENABLED=true or pass --no-ollama)")
     avail = used.check_model()
     if not avail.available:
         target = used.config.model or "<unset>"
@@ -90,9 +84,7 @@ def run_evaluation(
     rows: list[WorkloadEvaluationRow] = []
     for spec in specs:
         used_seed = spec.default_seed if seed is None else seed
-        gen = generate_candidate_for_workload(
-            spec, size=size, seed=used_seed, client=used_client
-        )
+        gen = generate_candidate_for_workload(spec, size=size, seed=used_seed, client=used_client)
         orig_meas = measure_workload(
             spec.workload_id,
             spec.source,
@@ -168,7 +160,9 @@ def run_evaluation(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run NEXUS Phase 6 Ollama optimization evaluation")
-    parser.add_argument("--workloads", default="", help="Comma-separated workload IDs (default: all)")
+    parser.add_argument(
+        "--workloads", default="", help="Comma-separated workload IDs (default: all)"
+    )
     parser.add_argument("--size", choices=SIZE_TIERS, default="small")
     parser.add_argument("--seed", type=int, default=None)
     parser.add_argument("--warmup", type=int, default=1)
@@ -176,8 +170,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--timeout", type=float, default=30.0)
     parser.add_argument("--sample-interval", type=float, default=DEFAULT_SAMPLE_INTERVAL_S)
     parser.add_argument("--out", default="benchmarks/results/ollama_phase6")
-    parser.add_argument("--model", default=None, help="Explicit Ollama model override (e.g. qwen2.5-coder:7b)")
-    parser.add_argument("--no-ollama", action="store_true", help="Run baseline measurements without calling Ollama")
+    parser.add_argument(
+        "--model", default=None, help="Explicit Ollama model override (e.g. qwen2.5-coder:7b)"
+    )
+    parser.add_argument(
+        "--no-ollama", action="store_true", help="Run baseline measurements without calling Ollama"
+    )
     args = parser.parse_args(argv)
 
     wids = [w.strip() for w in args.workloads.split(",") if w.strip()] or None

@@ -316,9 +316,7 @@ def evaluate_workload_pair(
         else None
     )
     unchanged = (
-        cand_code is not None
-        and bool(orig_src.strip())
-        and cand_code.strip() == orig_src.strip()
+        cand_code is not None and bool(orig_src.strip()) and cand_code.strip() == orig_src.strip()
     )
 
     outcome = _classify_outcome(
@@ -467,13 +465,13 @@ def summarize_evaluation(
         static_passed_count=sum(
             1 for r in rows if r.static_status == ValidationStatus.STATIC_CHECKS_PASSED.value
         ),
-        input_preservation_passed_count=sum(
-            1 for r in rows if r.input_preservation_ok is True
-        ),
+        input_preservation_passed_count=sum(1 for r in rows if r.input_preservation_ok is True),
         semantically_equivalent_count=sum(
             1 for r in rows if r.semantic_status == SemanticStatus.SEMANTICALLY_EQUIVALENT.value
         ),
-        improved_count=sum(1 for r in rows if r.outcome == OptimizationOutcome.CORRECT_AND_IMPROVED),
+        improved_count=sum(
+            1 for r in rows if r.outcome == OptimizationOutcome.CORRECT_AND_IMPROVED
+        ),
         tradeoff_count=sum(1 for r in rows if r.outcome == OptimizationOutcome.CORRECT_TRADEOFF),
         no_improvement_count=sum(
             1 for r in rows if r.outcome == OptimizationOutcome.CORRECT_NO_IMPROVEMENT
@@ -485,7 +483,8 @@ def summarize_evaluation(
         failed_count=sum(
             1
             for r in rows
-            if r.outcome in (OptimizationOutcome.EXECUTION_FAILED, OptimizationOutcome.GENERATION_FAILED)
+            if r.outcome
+            in (OptimizationOutcome.EXECUTION_FAILED, OptimizationOutcome.GENERATION_FAILED)
         ),
         ram_accuracy=compute_error_metrics(ram_pairs, min_mape_actual=1.0),
         time_accuracy=compute_error_metrics(time_pairs, min_mape_actual=1e-6),

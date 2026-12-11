@@ -231,9 +231,7 @@ def _uncertainty_pills_html(risk: RiskReport, notes: list[str]) -> str:
     if notes:
         pills.append('<span class="nexus-pill nexus-pill-warn">REDUCED ACCURACY</span>')
     if risk.confidence is not None and risk.confidence < 0.70:
-        pills.append(
-            f'<span class="nexus-pill">LOW CONFIDENCE ({risk.confidence:.2f})</span>'
-        )
+        pills.append(f'<span class="nexus-pill">LOW CONFIDENCE ({risk.confidence:.2f})</span>')
     return "".join(pills)
 
 
@@ -275,7 +273,9 @@ def render_risk_html(
     pred_time = (
         f"~{risk.time_bucket}" + (" (long run)" if risk.long_run else "")
         if risk.time_bucket and not risk.partial
-        else f"unavailable ({no_time})" if no_time else "unavailable"
+        else f"unavailable ({no_time})"
+        if no_time
+        else "unavailable"
     )
     conf = f"{risk.confidence:.2f}" if risk.confidence is not None else "n/a"
     coverage_text = _fmt_coverage(risk, report)

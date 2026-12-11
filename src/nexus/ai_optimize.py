@@ -267,9 +267,7 @@ def parse_optimization_response(
     if not isinstance(raw_content, str) or not raw_content.strip():
         raise OllamaResponseError("Ollama returned an empty response")
     if len(raw_content) > max_response_chars:
-        raise OllamaResponseError(
-            f"Ollama response exceeded {max_response_chars} character limit"
-        )
+        raise OllamaResponseError(f"Ollama response exceeded {max_response_chars} character limit")
     try:
         data = json.loads(raw_content)
     except json.JSONDecodeError as exc:
@@ -285,9 +283,7 @@ def parse_optimization_response(
 
     alternative_code = data.get("alternative_code")
     if not isinstance(alternative_code, str) or not alternative_code.strip():
-        raise OllamaResponseError(
-            "Missing or empty 'alternative_code' string in Ollama response"
-        )
+        raise OllamaResponseError("Missing or empty 'alternative_code' string in Ollama response")
     alternative_code = _strip_markdown_fences(alternative_code)
     if not alternative_code.strip():
         raise OllamaResponseError("Missing or empty 'alternative_code' string in Ollama response")

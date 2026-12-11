@@ -5,14 +5,9 @@ inputs must remain no-estimate rather than receiving a guess.
 
 ## Development setup
 
-```bash
-python -m venv .venv
-.venv\Scripts\activate
-python -m pip install -e ".[dev]"
-```
-
-Use Python 3.11 or later and pandas 3.1 or later. Model derivations and reported evaluations use pandas 3.1.1; Windows
-and Linux are the supported measurement platforms. macOS peak-memory measurement is unsupported.
+Follow the [installation guide](README.md#installation) to create and activate the virtual environment for your
+platform. Install the test and benchmark dependencies with `python -m pip install -e ".[dev,bench]"`.
+Use Python 3.12 and the reference pandas and NumPy versions listed in the README when reproducing benchmark results.
 
 ## Before changing a model
 
@@ -35,8 +30,9 @@ See [Writing a model](docs/WRITING_A_MODEL.md) for the interface and a worked ex
 - Never open or run sealed data, including `val-v5`, `test-v2`, or the fresh Phase 8b notebooks, unless the
   preregistered evaluation explicitly authorizes that exact run.
 - Do not modify any file listed in `docs/benchmarks/frozen-manifest.md` without a new freeze and new held-out group.
-- Run `python -m benchmarks.frozen check` after documentation or packaging work to ensure the current frozen tag still
-  matches.
+- Run `python -m benchmarks.frozen check` before a held-out evaluation. The Windows Tier 2 watchdog repair changes
+  the development checkout, so use the original tag when reproducing its archived results. New held-out evaluation
+  of the repaired stack requires a new freeze and a new held-out group.
 
 ## Checks
 

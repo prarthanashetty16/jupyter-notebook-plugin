@@ -32,7 +32,7 @@ _PROBE_MESSAGES: list[dict[str, str]] = [
             "Do not include any other text."
         ),
     },
-    {"role": "user", "content": "Respond with {\"status\": \"ok\"}."},
+    {"role": "user", "content": 'Respond with {"status": "ok"}.'},
 ]
 
 _PROBE_SCHEMA: dict[str, Any] = {
@@ -168,9 +168,7 @@ def run_ollama_diagnostics(
                     name="configuration",
                     ok=False,
                     detail=f"Invalid Ollama configuration: {exc}",
-                    hint=(
-                        f"Check {ENV_ENABLED}, {ENV_HOST}, {ENV_MODEL}, and {ENV_TIMEOUT}."
-                    ),
+                    hint=(f"Check {ENV_ENABLED}, {ENV_HOST}, {ENV_MODEL}, and {ENV_TIMEOUT}."),
                 )
             )
             return OllamaDiagnosticsReport(

@@ -194,13 +194,9 @@ class OllamaClient:
 
     def _require_enabled(self) -> None:
         if not self._config.enabled:
-            raise OllamaDisabledError(
-                f"Ollama integration is disabled ({ENV_ENABLED}=false)"
-            )
+            raise OllamaDisabledError(f"Ollama integration is disabled ({ENV_ENABLED}=false)")
 
-    def _send_request(
-        self, req: urllib.request.Request, path: str, timeout: float
-    ) -> bytes:
+    def _send_request(self, req: urllib.request.Request, path: str, timeout: float) -> bytes:
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 status = getattr(resp, "status", 200)
@@ -260,9 +256,7 @@ class OllamaClient:
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
         raw = self._send_request(req, path, effective_timeout)
         if len(raw) > MAX_RESPONSE_BYTES:
-            raise OllamaResponseError(
-                f"Ollama response exceeded {MAX_RESPONSE_BYTES} byte limit"
-            )
+            raise OllamaResponseError(f"Ollama response exceeded {MAX_RESPONSE_BYTES} byte limit")
         try:
             parsed = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:

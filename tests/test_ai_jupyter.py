@@ -122,9 +122,7 @@ def test_optimize_full_jupyter_flow_and_existing_commands_unaffected(
     _ = capsys.readouterr().out
 
 
-def test_optimize_unavailable_missing_model_and_invalid_json(
-    shell, capsys, monkeypatch
-) -> None:
+def test_optimize_unavailable_missing_model_and_invalid_json(shell, capsys, monkeypatch) -> None:
     monkeypatch.setenv("NEXUS_OLLAMA_ENABLED", "true")
     monkeypatch.setenv("NEXUS_OLLAMA_MODEL", "qwen2.5-coder:7b")
 
@@ -210,9 +208,7 @@ def test_optimize_discards_stale_result_when_new_cell_runs_mid_generation(
     )
 
 
-def test_optimization_record_lifecycle_and_invalidation(
-    shell, capsys, monkeypatch
-) -> None:
+def test_optimization_record_lifecycle_and_invalidation(shell, capsys, monkeypatch) -> None:
     monkeypatch.setenv("NEXUS_OLLAMA_ENABLED", "true")
     monkeypatch.setenv("NEXUS_OLLAMA_MODEL", "qwen2.5-coder:7b")
 

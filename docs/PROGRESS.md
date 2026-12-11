@@ -301,8 +301,8 @@ No estimator model or prior was changed in this phase. Only the calibration *pri
   are filled), Ctrl+C safe, `run.log` plus an atomically written `progress.json`; `python -m benchmarks status
   <dir>` (second terminal) prints state, ETA, counts by outcome and the last log lines; `python -m benchmarks plan`
   is a dry run showing how many points fit under a cap.
-- **Not run by me.** On this machine 4.0 GiB of 15.6 GiB RAM was free, so a 4 GiB cap would be unsafe. Exact
-  commands are in the final answer of this phase and in CLAUDE.md.
+- This full run was deferred because the reference machine had only 4.0 GiB of 15.6 GiB RAM free. The
+  [evaluation guide](EVALUATION.md) describes the current benchmark workflow.
 
 ### Memory blocks feature
 `FrameDescriptor.n_blocks` and `.consolidated` (`nexus.state.frame_block_info`): reads `df._mgr.blocks`

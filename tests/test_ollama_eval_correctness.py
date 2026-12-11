@@ -127,9 +127,11 @@ def test_malformed_worker_payload_handled() -> None:
     assert res.exc_type == "SubprocessError"
 
     # Also test invalid JSON in result.json
-    with patch("pathlib.Path.exists", return_value=True), patch(
-        "pathlib.Path.read_text", return_value="{bad-json"
-    ), patch("subprocess.run", return_value=fake_proc):
+    with (
+        patch("pathlib.Path.exists", return_value=True),
+        patch("pathlib.Path.read_text", return_value="{bad-json"),
+        patch("subprocess.run", return_value=fake_proc),
+    ):
         res2 = run_cell_isolated("ol_numpy_sort", "result = np.sort(arr)")
     assert res2.ok is False
     assert res2.exc_type == "MalformedPayloadError"

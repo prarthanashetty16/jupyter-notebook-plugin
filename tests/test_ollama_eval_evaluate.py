@@ -189,9 +189,14 @@ def test_separate_complete_and_partial_coverage_accuracy() -> None:
                 op=ops[0],
                 model="copy",
                 estimate=Estimate(
-                    ram_low=400, ram_expected=500, ram_high=600,
-                    time_low=0.5, time_expected=1.0, time_high=1.5,
-                    confidence=0.9, tier=1,
+                    ram_low=400,
+                    ram_expected=500,
+                    ram_high=600,
+                    time_low=0.5,
+                    time_expected=1.0,
+                    time_high=1.5,
+                    confidence=0.9,
+                    tier=1,
                 ),
             )
         ],
@@ -207,7 +212,12 @@ def test_separate_complete_and_partial_coverage_accuracy() -> None:
         generation_latency_s=0.1,
         original_report=full_report,
         original_risk=RiskReport(
-            risk=RiskClass.OK, reason="ok", ram_low=400, ram_expected=500, ram_high=600, partial=False
+            risk=RiskClass.OK,
+            reason="ok",
+            ram_low=400,
+            ram_expected=500,
+            ram_high=600,
+            partial=False,
         ),
         optimization=OptimizationResult(ok=True),
     )
@@ -252,8 +262,12 @@ def test_classification_tradeoffs_noise_unchanged_and_regressions() -> None:
         category="matmul",
         gen=_gen("w_matmul"),
         semantic=sem_ok,
-        orig_meas=_agg("w_matmul", "original", 93_859_840, 8_000_000, 0.0049, ok=5, reps=5, std_t=0.0074),
-        cand_meas=_agg("w_matmul", "candidate", 89_624_576, 4_000_000, 0.0196, ok=5, reps=5, std_t=0.0271),
+        orig_meas=_agg(
+            "w_matmul", "original", 93_859_840, 8_000_000, 0.0049, ok=5, reps=5, std_t=0.0074
+        ),
+        cand_meas=_agg(
+            "w_matmul", "candidate", 89_624_576, 4_000_000, 0.0196, ok=5, reps=5, std_t=0.0271
+        ),
         original_source="result = a.copy() @ b.copy()",
     )
     assert r_ram_vs_time.outcome == OptimizationOutcome.CORRECT_TRADEOFF
@@ -263,8 +277,12 @@ def test_classification_tradeoffs_noise_unchanged_and_regressions() -> None:
         category="copy",
         gen=_gen("w_tr"),
         semantic=sem_ok,
-        orig_meas=_agg("w_tr", "original", 80_000_000, 2_000_000, 0.010, ok=5, reps=5, std_t=0.0002),
-        cand_meas=_agg("w_tr", "candidate", 95_000_000, 17_000_000, 0.002, ok=5, reps=5, std_t=0.0001),
+        orig_meas=_agg(
+            "w_tr", "original", 80_000_000, 2_000_000, 0.010, ok=5, reps=5, std_t=0.0002
+        ),
+        cand_meas=_agg(
+            "w_tr", "candidate", 95_000_000, 17_000_000, 0.002, ok=5, reps=5, std_t=0.0001
+        ),
         original_source="result = df.copy()",
     )
     assert r_time_vs_ram.outcome == OptimizationOutcome.CORRECT_TRADEOFF
@@ -274,8 +292,12 @@ def test_classification_tradeoffs_noise_unchanged_and_regressions() -> None:
         category="copy",
         gen=_gen("w_noise"),
         semantic=sem_ok,
-        orig_meas=_agg("w_noise", "original", 90_000_000, 2_000_000, 0.0100, ok=5, reps=5, std_t=0.0020),
-        cand_meas=_agg("w_noise", "candidate", 89_980_000, 1_980_000, 0.0095, ok=5, reps=5, std_t=0.0020),
+        orig_meas=_agg(
+            "w_noise", "original", 90_000_000, 2_000_000, 0.0100, ok=5, reps=5, std_t=0.0020
+        ),
+        cand_meas=_agg(
+            "w_noise", "candidate", 89_980_000, 1_980_000, 0.0095, ok=5, reps=5, std_t=0.0020
+        ),
         original_source="result = df.copy()",
     )
     assert r_noise.outcome == OptimizationOutcome.CORRECT_NO_IMPROVEMENT
@@ -285,8 +307,12 @@ def test_classification_tradeoffs_noise_unchanged_and_regressions() -> None:
         category="astype",
         gen=_gen("w_same"),
         semantic=sem_ok,
-        orig_meas=_agg("w_same", "original", 93_000_000, 5_000_000, 0.0074, ok=5, reps=5, std_t=0.0003),
-        cand_meas=_agg("w_same", "candidate", 92_800_000, 4_800_000, 0.0066, ok=5, reps=5, std_t=0.0001),
+        orig_meas=_agg(
+            "w_same", "original", 93_000_000, 5_000_000, 0.0074, ok=5, reps=5, std_t=0.0003
+        ),
+        cand_meas=_agg(
+            "w_same", "candidate", 92_800_000, 4_800_000, 0.0066, ok=5, reps=5, std_t=0.0001
+        ),
         original_source="x = 1",
     )
     assert r_unchanged.outcome == OptimizationOutcome.CORRECT_NO_IMPROVEMENT
@@ -296,8 +322,12 @@ def test_classification_tradeoffs_noise_unchanged_and_regressions() -> None:
         category="copy",
         gen=_gen("w_slow"),
         semantic=sem_ok,
-        orig_meas=_agg("w_slow", "original", 90_000_000, 2_000_000, 0.0050, ok=5, reps=5, std_t=0.0002),
-        cand_meas=_agg("w_slow", "candidate", 90_000_000, 2_000_000, 0.0080, ok=5, reps=5, std_t=0.0002),
+        orig_meas=_agg(
+            "w_slow", "original", 90_000_000, 2_000_000, 0.0050, ok=5, reps=5, std_t=0.0002
+        ),
+        cand_meas=_agg(
+            "w_slow", "candidate", 90_000_000, 2_000_000, 0.0080, ok=5, reps=5, std_t=0.0002
+        ),
         original_source="result = df.copy()",
     )
     assert r_slower.outcome == OptimizationOutcome.CORRECT_WORSE
@@ -307,8 +337,12 @@ def test_classification_tradeoffs_noise_unchanged_and_regressions() -> None:
         category="concat",
         gen=_gen("w_both"),
         semantic=sem_ok,
-        orig_meas=_agg("w_both", "original", 92_172_288, 5_832_704, 0.0034, ok=5, reps=5, std_t=0.0005),
-        cand_meas=_agg("w_both", "candidate", 89_489_408, 3_035_136, 0.0016, ok=5, reps=5, std_t=0.0002),
+        orig_meas=_agg(
+            "w_both", "original", 92_172_288, 5_832_704, 0.0034, ok=5, reps=5, std_t=0.0005
+        ),
+        cand_meas=_agg(
+            "w_both", "candidate", 89_489_408, 3_035_136, 0.0016, ok=5, reps=5, std_t=0.0002
+        ),
         original_source="result = pd.concat([df1.copy(), df2.copy()])",
     )
     assert r_both.outcome == OptimizationOutcome.CORRECT_AND_IMPROVED

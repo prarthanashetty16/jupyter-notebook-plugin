@@ -114,13 +114,17 @@ def _check_measure_safety(code: str, run_index: int, warmup: bool) -> SingleRunM
         tree = ast.parse(code)
     except SyntaxError as exc:
         return SingleRunMeasurement(
-            run_index=run_index, warmup=warmup, status="error",
+            run_index=run_index,
+            warmup=warmup,
+            status="error",
             error=f"SyntaxError at line {exc.lineno}: {exc.msg}",
         )
     safety = check_ast_safety(tree)
     if not safety.safe:
         return SingleRunMeasurement(
-            run_index=run_index, warmup=warmup, status="error",
+            run_index=run_index,
+            warmup=warmup,
+            status="error",
             error=f"Safety policy violation: {'; '.join(safety.violations)}",
         )
     return None
@@ -168,19 +172,30 @@ def _build_measurement(
 ) -> SingleRunMeasurement:
     if not res_path.exists():
         return SingleRunMeasurement(
-            run_index=run_index, warmup=warmup, status="error", exit_code=returncode,
-            peak_rss_bytes=sampled_peak_rss or None, error="Worker exited without writing result.json",
+            run_index=run_index,
+            warmup=warmup,
+            status="error",
+            exit_code=returncode,
+            peak_rss_bytes=sampled_peak_rss or None,
+            error="Worker exited without writing result.json",
         )
     try:
         summary = json.loads(res_path.read_text(encoding="utf-8"))
     except json.JSONDecodeError as exc:
         return SingleRunMeasurement(
-            run_index=run_index, warmup=warmup, status="error", exit_code=returncode,
-            peak_rss_bytes=sampled_peak_rss or None, error=f"Invalid worker JSON: {exc}",
+            run_index=run_index,
+            warmup=warmup,
+            status="error",
+            exit_code=returncode,
+            peak_rss_bytes=sampled_peak_rss or None,
+            error=f"Invalid worker JSON: {exc}",
         )
     if not summary.get("ok"):
         return SingleRunMeasurement(
-            run_index=run_index, warmup=warmup, status="error", exit_code=returncode,
+            run_index=run_index,
+            warmup=warmup,
+            status="error",
+            exit_code=returncode,
             execution_time_s=summary.get("elapsed_s"),
             baseline_rss_bytes=summary.get("baseline_rss_bytes"),
             final_rss_bytes=summary.get("final_rss_bytes"),
@@ -190,15 +205,21 @@ def _build_measurement(
     baseline = summary.get("baseline_rss_bytes")
     final_rss = summary.get("final_rss_bytes")
     os_peak = summary.get("final_os_peak_bytes")
-    candidates = [x for x in (sampled_peak_rss, os_peak, baseline, final_rss) if isinstance(x, int) and x > 0]
+    candidates = [
+        x for x in (sampled_peak_rss, os_peak, baseline, final_rss) if isinstance(x, int) and x > 0
+    ]
     peak = max(candidates) if candidates else None
     inc = max(0, peak - baseline) if (peak is not None and isinstance(baseline, int)) else None
     return SingleRunMeasurement(
-        run_index=run_index, warmup=warmup, status="ok",
+        run_index=run_index,
+        warmup=warmup,
+        status="ok",
         exit_code=returncode if returncode is not None else 0,
         execution_time_s=float(summary["elapsed_s"]),
-        baseline_rss_bytes=baseline, final_rss_bytes=final_rss,
-        peak_rss_bytes=peak, incremental_peak_rss_bytes=inc,
+        baseline_rss_bytes=baseline,
+        final_rss_bytes=final_rss,
+        peak_rss_bytes=peak,
+        incremental_peak_rss_bytes=inc,
     )
 
 
@@ -233,9 +254,14 @@ def measure_single_run(
         job_path.write_text(
             json.dumps(
                 {
-                    "mode": "measure", "repo_root": _REPO_ROOT, "workload_id": workload_id,
-                    "size": size, "seed": seed, "code": code,
-                    "work_dir": str(tmp_path), "result_path": str(res_path),
+                    "mode": "measure",
+                    "repo_root": _REPO_ROOT,
+                    "workload_id": workload_id,
+                    "size": size,
+                    "seed": seed,
+                    "code": code,
+                    "work_dir": str(tmp_path),
+                    "result_path": str(res_path),
                 }
             ),
             encoding="utf-8",
@@ -244,15 +270,19 @@ def measure_single_run(
         try:
             proc = subprocess.Popen(
                 [sys.executable, "-I", str(_WORKER_PATH), str(job_path)],
-                cwd=str(tmp_path), env=build_restricted_env(tmp_path),
-                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                cwd=str(tmp_path),
+                env=build_restricted_env(tmp_path),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
             )
             sampled_peak_rss, timed_out, mem_exceeded = _poll_child_rss(
                 proc, timeout_s, sample_interval_s, memory_limit_bytes
             )
         except OSError as exc:
             return SingleRunMeasurement(
-                run_index=run_index, warmup=warmup, status="isolation_unavailable",
+                run_index=run_index,
+                warmup=warmup,
+                status="isolation_unavailable",
                 error=f"Subprocess launch failed: {exc}",
             )
         finally:
@@ -264,12 +294,17 @@ def measure_single_run(
 
         if timed_out:
             return SingleRunMeasurement(
-                run_index=run_index, warmup=warmup, status="timeout",
-                peak_rss_bytes=sampled_peak_rss or None, error=f"Exceeded {timeout_s:.1f}s timeout",
+                run_index=run_index,
+                warmup=warmup,
+                status="timeout",
+                peak_rss_bytes=sampled_peak_rss or None,
+                error=f"Exceeded {timeout_s:.1f}s timeout",
             )
         if mem_exceeded:
             return SingleRunMeasurement(
-                run_index=run_index, warmup=warmup, status="memory_limit",
+                run_index=run_index,
+                warmup=warmup,
+                status="memory_limit",
                 peak_rss_bytes=sampled_peak_rss or None,
                 error=f"Exceeded {memory_limit_bytes} byte memory limit",
             )
@@ -331,7 +366,9 @@ def measure_workload(
 
     times = [r.execution_time_s for r in ok_runs if r.execution_time_s is not None]
     peaks = [r.peak_rss_bytes for r in ok_runs if r.peak_rss_bytes is not None]
-    incs = [r.incremental_peak_rss_bytes for r in ok_runs if r.incremental_peak_rss_bytes is not None]
+    incs = [
+        r.incremental_peak_rss_bytes for r in ok_runs if r.incremental_peak_rss_bytes is not None
+    ]
     baselines = [r.baseline_rss_bytes for r in ok_runs if r.baseline_rss_bytes is not None]
 
     return AggregatedMeasurement(
@@ -348,7 +385,9 @@ def measure_workload(
         min_time_s=min(times) if times else None,
         max_time_s=max(times) if times else None,
         mean_time_s=statistics.mean(times) if times else None,
-        std_time_s=statistics.stdev(times) if len(times) >= 2 else (0.0 if len(times) == 1 else None),
+        std_time_s=statistics.stdev(times)
+        if len(times) >= 2
+        else (0.0 if len(times) == 1 else None),
         median_peak_rss_bytes=int(statistics.median(peaks)) if peaks else None,
         max_peak_rss_bytes=max(peaks) if peaks else None,
         median_incremental_rss_bytes=int(statistics.median(incs)) if incs else None,

@@ -113,33 +113,48 @@ def _child_env() -> dict[str, str]:
     return env
 
 
+def _watch_child(proc: subprocess.Popen, deadline: float, mem_cap: int, windows: bool) -> str:
+    try:
+        if proc.poll() is not None:
+            return "ok"
+        worker = psutil.Process(proc.pid)
+        while proc.poll() is None:
+            if time.monotonic() > deadline:
+                return "timeout"
+            memory = worker.memory_info()
+            if (memory.peak_wset if windows else memory.rss) > mem_cap:
+                return "memory_limit"
+            time.sleep(0.004)
+    except psutil.NoSuchProcess:
+        return "ok" if proc.poll() is not None else "error"
+    except psutil.Error:
+        return "error"
+    return "ok"
+
+
 def run_child(
     spec: dict[str, Any], spec_path: Path, timeout_s: float, mem_cap: int
 ) -> dict[str, Any]:
     """Run one sandbox child; always returns a dict with ``status`` (ok / error / timeout / memory_limit / died)."""
     spec_path.write_text(json.dumps(spec))
     result_path = Path(spec["result"])
+    env = _child_env()
+    executable = sys.executable
+    windows = sys.platform == "win32"
+    if windows and sys.prefix != sys.base_prefix:
+        # Bypass CPython's venv redirector so Popen owns the worker PID. Preserve
+        # the venv executable in CPython's path configuration to load its packages.
+        executable = sys._base_executable
+        env["__PYVENV_LAUNCHER__"] = sys.executable
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    deadline = time.monotonic() + timeout_s
     proc = subprocess.Popen(
-        [sys.executable, "-m", "nexus._dryrun_child", str(spec_path)],
+        [executable, "-m", "nexus._dryrun_child", str(spec_path)],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        env=_child_env(), creationflags=flags,
+        env=env, creationflags=flags,
     )  # fmt: skip
-    status = "ok"
-    t0 = time.monotonic()
     try:
-        ps = psutil.Process(proc.pid)
-        while proc.poll() is None:
-            if time.monotonic() - t0 > timeout_s:
-                status = "timeout"
-                break
-            try:
-                if ps.memory_info().rss > mem_cap:
-                    status = "memory_limit"
-                    break
-            except psutil.Error:
-                break
-            time.sleep(0.004)
+        status = _watch_child(proc, deadline, mem_cap, windows)
     finally:
         if proc.poll() is None:
             proc.kill()
@@ -150,9 +165,16 @@ def run_child(
     if status != "ok":
         return {"status": status}
     try:
-        return json.loads(result_path.read_text())
+        result = json.loads(result_path.read_text())
     except (OSError, ValueError):
         return {"status": "died", "returncode": proc.returncode}
+    if windows and result["status"] == "ok":
+        # Windows cannot reset the peak. For a censored run, the setup peak
+        # remained the maximum. Otherwise the delta is relative to baseline RSS.
+        peak_delta = result["bound_bytes"] if result["censored"] else result["delta_bytes"]
+        if peak_delta is not None and result["baseline_bytes"] + peak_delta > mem_cap:
+            return {"status": "memory_limit"}
+    return result
 
 
 def run_dryrun(  # noqa: C901

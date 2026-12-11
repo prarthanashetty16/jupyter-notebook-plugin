@@ -18,11 +18,7 @@ def _fmt_ram_range(summary: CellEstimateSummary) -> str:
 
 
 def _fmt_time_range(summary: CellEstimateSummary) -> str:
-    if (
-        summary.time_low is None
-        or summary.time_expected is None
-        or summary.time_high is None
-    ):
+    if summary.time_low is None or summary.time_expected is None or summary.time_high is None:
         return "unavailable"
     return describe_time(summary.time_low, summary.time_expected, summary.time_high)
 
@@ -46,8 +42,9 @@ def _dropped_names(original_source: str, candidate: str) -> list[str]:
 
     try:
         cand = {
-            n.id for n in ast.walk(ast.parse(candidate)) if isinstance(n, ast.Name)
-            and isinstance(n.ctx, ast.Store)
+            n.id
+            for n in ast.walk(ast.parse(candidate))
+            if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)
         }
     except (SyntaxError, ValueError):
         return []

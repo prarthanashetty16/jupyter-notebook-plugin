@@ -1,4 +1,3 @@
-
 """Per-shell session: hook bodies with strict fail-safe behaviour and a re-entrancy guard."""
 
 from __future__ import annotations
@@ -238,8 +237,7 @@ def _is_nexus_command(source: str) -> bool:
 
 def _has_hard_deadline_firing(report: CellReport) -> bool:
     return any(
-        (item.features.get("tier1") or {}).get("hard_deadline_fired")
-        for item in report.estimates
+        (item.features.get("tier1") or {}).get("hard_deadline_fired") for item in report.estimates
     )
 
 
@@ -350,9 +348,7 @@ class NexusSession:
         return self._extra_notes(report) + fallback_notes(report)
 
     def _coverage_lines(self) -> list[str]:
-        return [
-            "  not estimated: " + c.describe() for c in self.last_coverage if not c.estimated
-        ]
+        return ["  not estimated: " + c.describe() for c in self.last_coverage if not c.estimated]
 
     def _emit_report(
         self, report: CellReport, risk: RiskReport | None, *, force: bool = False
@@ -454,7 +450,11 @@ class NexusSession:
         return (
             f"[nexus] optimization for cell #{record.cell_seq}: {status.value}; "
             f"validation {validation}; "
-            + ("eligible for approval (%nexus approve)" if eligible else f"NOT eligible for approval{why}")
+            + (
+                "eligible for approval (%nexus approve)"
+                if eligible
+                else f"NOT eligible for approval{why}"
+            )
         )
 
     def _history_len(self) -> int | None:
@@ -585,9 +585,7 @@ class NexusSession:
             self._tier0_pipeline = Pipeline(registry=self.pipeline.registry, tier=0)
         return self._tier0_pipeline
 
-    def _run_pipeline(
-        self, pipeline: Pipeline, source: str, namespace: Any
-    ) -> CellReport | None:
+    def _run_pipeline(self, pipeline: Pipeline, source: str, namespace: Any) -> CellReport | None:
         """One budgeted pipeline run; None when its hard deadline fires."""
         deadline = Deadline(self.budget_s)
         try:
@@ -661,11 +659,7 @@ class NexusSession:
         """Tier 0 (closed form), 1 (statistics, the default) or 2 (the controller may dry-run."""
         self.pipeline = Pipeline(tier=tier)
 
-        extra = (
-            " (Tier 2 dry runs enabled: the controller may escalate)"
-            if tier == 2
-            else ""
-        )
+        extra = " (Tier 2 dry runs enabled: the controller may escalate)" if tier == 2 else ""
 
         return f"[nexus] tier {tier}{extra}"
 
@@ -680,9 +674,7 @@ class NexusSession:
         ]
 
         if self.last_report is not None:
-            parts.append(
-                f"last analysis: {self.last_report.elapsed_s * 1000:.1f} ms"
-            )
+            parts.append(f"last analysis: {self.last_report.elapsed_s * 1000:.1f} ms")
 
         return ", ".join(parts)
 
@@ -737,19 +729,13 @@ class NexusSession:
         known = {r.name: r for r in RULES}
 
         if name not in known:
-            return (
-                f"[nexus] unknown rule {name!r}; "
-                f"known: {', '.join(sorted(known))}"
-            )
+            return f"[nexus] unknown rule {name!r}; known: {', '.join(sorted(known))}"
 
         (self.enabled_rules.add if enable else self.enabled_rules.discard)(name)
 
         default = known[name].enabled_by_default
 
-        return (
-            f"[nexus] rule {name}: "
-            f"{'on' if default or name in self.enabled_rules else 'off'}"
-        )
+        return f"[nexus] rule {name}: {'on' if default or name in self.enabled_rules else 'off'}"
 
     def show_suggestions(self, namespace: Any) -> str:
         """Compute and list ranked suggestions for the last cell (nothing is executed)."""
@@ -769,15 +755,10 @@ class NexusSession:
         )
 
         if not self.suggestions:
-            return (
-                "[nexus] no suggestion that is provably safe "
-                "and saves enough memory"
-            )
+            return "[nexus] no suggestion that is provably safe and saves enough memory"
 
         lines = describe_all(self.suggestions)
-        lines.append(
-            "Use %nexus apply <n> to print the modified source (it is not run)."
-        )
+        lines.append("Use %nexus apply <n> to print the modified source (it is not run).")
 
         return "\n".join(lines)
 
@@ -789,8 +770,7 @@ class NexusSession:
         sg = self.suggestions[n - 1]
 
         return (
-            f"# suggested cell (NOT executed) - {sg.title} "
-            f"[{sg.semantics}]\n{sg.modified_source}"
+            f"# suggested cell (NOT executed) - {sg.title} [{sg.semantics}]\n{sg.modified_source}"
         )
 
     def optimize_last_cell(
@@ -893,11 +873,7 @@ class NexusSession:
         ):
             self.last_optimization = OptimizationRecord(
                 original_source=source,
-                candidate_code=(
-                    result.suggestion.alternative_code
-                    if result.suggestion
-                    else None
-                ),
+                candidate_code=(result.suggestion.alternative_code if result.suggestion else None),
                 snapshot=snapshot,
                 source_hash=snapshot.source_hash,
                 cell_seq=snapshot.cell_seq,
@@ -909,10 +885,7 @@ class NexusSession:
                 invalidated=True,
             )
 
-            return (
-                "[nexus] cell changed while optimization was running; "
-                "discarding stale result"
-            )
+            return "[nexus] cell changed while optimization was running; discarding stale result"
 
         if not result.ok or result.suggestion is None:
             self.last_optimization = OptimizationRecord(
@@ -929,10 +902,7 @@ class NexusSession:
                 invalidated=False,
             )
 
-            return (
-                f"[nexus] optimization failed "
-                f"({result.error_kind or 'error'}): {result.error}"
-            )
+            return f"[nexus] optimization failed ({result.error_kind or 'error'}): {result.error}"
 
         validation = validate_candidate(
             result.suggestion.alternative_code,

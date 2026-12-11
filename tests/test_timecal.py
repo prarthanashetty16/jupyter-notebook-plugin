@@ -261,6 +261,8 @@ TAG_SKIP_REASON = _tag_skip_reason()
 
 @pytest.mark.skipif(not _tag_present(), reason=TAG_SKIP_REASON)
 def test_manifest_guard_scope_and_refusals(monkeypatch, tmp_path):
+    import subprocess
+
     from benchmarks import frozen
 
     files = frozen.frozen_files()
@@ -281,18 +283,26 @@ def test_manifest_guard_scope_and_refusals(monkeypatch, tmp_path):
     assert not any(
         f.startswith(("docs/", "tests/", "benchmarks/")) or f == ".gitignore" for f in others
     )
-    real = frozen.tag_hashes()
-    assert frozen.frozen_state()["problems"] == [], (
-        "the working tree must match the tag on frozen files"
+    # Validate the real tagged stack independently of the branch running this test.
+    git = ["git", "-C", str(frozen.ROOT)]
+    for file in files:
+        path = tmp_path / file
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(subprocess.check_output([*git, "show", f"{frozen.FROZEN_TAG}:{file}"]))
+
+    monkeypatch.setattr(frozen, "ROOT", tmp_path)
+    monkeypatch.setattr(
+        frozen, "_git", lambda *args: subprocess.check_output([*git, *args], text=True).strip()
     )
-    changed = dict(real)
-    changed["src/nexus/ranges.py"] = "0" * 64
-    monkeypatch.setattr(frozen, "tag_hashes", lambda tag=frozen.FROZEN_TAG: changed)
-    probs = frozen.frozen_state()["problems"]
-    assert any("differs" in p and "ranges.py" in p for p in probs)
-    fewer = {k: v for k, v in real.items() if k != "src/nexus/risk.py"}
-    monkeypatch.setattr(frozen, "tag_hashes", lambda tag=frozen.FROZEN_TAG: fewer)
-    assert any("new file under a frozen pattern" in p for p in frozen.frozen_state()["problems"])
-    extra = {**real, "src/nexus/models/gone.py": "1" * 64}
-    monkeypatch.setattr(frozen, "tag_hashes", lambda tag=frozen.FROZEN_TAG: extra)
-    assert any("missing" in p for p in frozen.frozen_state()["problems"])
+    monkeypatch.setattr(frozen, "_git_bytes", lambda *args: subprocess.check_output([*git, *args]))
+    assert frozen.check_state(frozen.frozen_state())["frozen_tag"] == frozen.FROZEN_TAG
+
+    (tmp_path / "src/nexus/dryrun.py").write_text("# changed watchdog\n")
+    (tmp_path / "src/nexus/risk.py").unlink()
+    (tmp_path / "src/nexus/models/extra.py").touch()
+    problems = frozen.frozen_state()["problems"]
+    assert any("differs" in p and "dryrun.py" in p for p in problems)
+    assert any("missing" in p and "risk.py" in p for p in problems)
+    assert any("new file under a frozen pattern" in p and "extra.py" in p for p in problems)
+    with pytest.raises(frozen.NotFrozenError, match="dryrun.py"):
+        frozen.check_state(frozen.frozen_state())

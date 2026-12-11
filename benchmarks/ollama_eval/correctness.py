@@ -101,7 +101,10 @@ def check_isolation_available() -> tuple[bool, str | None]:
     if sys.platform == "win32":
         try:
             if ctypes.windll.shell32.IsUserAnAdmin():
-                return False, "Refusing to execute untrusted candidates with administrator privileges"
+                return (
+                    False,
+                    "Refusing to execute untrusted candidates with administrator privileges",
+                )
         except Exception:
             pass
     elif hasattr(os, "geteuid") and os.geteuid() == 0:
@@ -278,22 +281,36 @@ def _compare_pandas(
     expected: pd.DataFrame | pd.Series, actual: pd.DataFrame | pd.Series, rtol: float, atol: float
 ) -> tuple[bool, str]:
     if expected.shape != actual.shape:
-        return False, f"{type(expected).__name__} shape mismatch: {expected.shape} vs {actual.shape}"
+        return (
+            False,
+            f"{type(expected).__name__} shape mismatch: {expected.shape} vs {actual.shape}",
+        )
     if isinstance(expected, pd.DataFrame) and isinstance(actual, pd.DataFrame):
         if list(expected.columns) != list(actual.columns):
             return False, "DataFrame column names or order mismatch"
         try:
             pd.testing.assert_frame_equal(
-                expected, actual, check_dtype=True, check_index_type=True,
-                check_column_type=True, check_exact=False, rtol=rtol, atol=atol,
+                expected,
+                actual,
+                check_dtype=True,
+                check_index_type=True,
+                check_column_type=True,
+                check_exact=False,
+                rtol=rtol,
+                atol=atol,
             )
             return True, "DataFrames match within tolerance"
         except AssertionError as exc:
             return False, f"DataFrame mismatch: {str(exc).splitlines()[0]}"
     try:
         pd.testing.assert_series_equal(
-            expected, actual, check_dtype=True, check_index_type=True,
-            check_exact=False, rtol=rtol, atol=atol,
+            expected,
+            actual,
+            check_dtype=True,
+            check_index_type=True,
+            check_exact=False,
+            rtol=rtol,
+            atol=atol,
         )
         return True, "Series match within tolerance"
     except AssertionError as exc:
@@ -349,7 +366,10 @@ def compare_outputs(
 ) -> tuple[bool | None, str]:
     """Type-aware comparison of two Python/pandas/NumPy outputs."""
     if type(expected) is not type(actual):
-        return False, f"type mismatch: expected {type(expected).__name__}, got {type(actual).__name__}"
+        return (
+            False,
+            f"type mismatch: expected {type(expected).__name__}, got {type(actual).__name__}",
+        )
     if isinstance(expected, pd.DataFrame | pd.Series):
         return _compare_pandas(expected, actual, rtol, atol)
     if isinstance(expected, np.ndarray):
@@ -380,28 +400,44 @@ def _compare_exception_outcomes(
         return SemanticValidationResult(
             status=SemanticStatus.EXECUTION_ERROR,
             reason=f"Candidate raised {cand.exc_type}: {cand.exc_msg}",
-            workload_id=workload_id, size=size, seed=seed,
-            original_ok=True, candidate_ok=False, elapsed_s=elapsed_s,
+            workload_id=workload_id,
+            size=size,
+            seed=seed,
+            original_ok=True,
+            candidate_ok=False,
+            elapsed_s=elapsed_s,
         )
     if not orig.ok and cand.ok:
         return SemanticValidationResult(
             status=SemanticStatus.SEMANTIC_MISMATCH,
             reason=f"Original raised {orig.exc_type}, but candidate succeeded",
-            workload_id=workload_id, size=size, seed=seed,
-            original_ok=False, candidate_ok=True, elapsed_s=elapsed_s,
+            workload_id=workload_id,
+            size=size,
+            seed=seed,
+            original_ok=False,
+            candidate_ok=True,
+            elapsed_s=elapsed_s,
         )
     if orig.exc_type == cand.exc_type:
         return SemanticValidationResult(
             status=SemanticStatus.SEMANTICALLY_EQUIVALENT,
             reason=f"Both raised {orig.exc_type}",
-            workload_id=workload_id, size=size, seed=seed,
-            original_ok=False, candidate_ok=False, elapsed_s=elapsed_s,
+            workload_id=workload_id,
+            size=size,
+            seed=seed,
+            original_ok=False,
+            candidate_ok=False,
+            elapsed_s=elapsed_s,
         )
     return SemanticValidationResult(
         status=SemanticStatus.SEMANTIC_MISMATCH,
         reason=f"Exception type mismatch: {orig.exc_type} vs {cand.exc_type}",
-        workload_id=workload_id, size=size, seed=seed,
-        original_ok=False, candidate_ok=False, elapsed_s=elapsed_s,
+        workload_id=workload_id,
+        size=size,
+        seed=seed,
+        original_ok=False,
+        candidate_ok=False,
+        elapsed_s=elapsed_s,
     )
 
 
@@ -425,7 +461,12 @@ def validate_semantic_equivalence(
         None
         if (orig.isolation_error or orig.timed_out)
         else run_cell_isolated(
-            workload_id, candidate_code, size=size, seed=seed, timeout_s=timeout_s, enforce_safety=True
+            workload_id,
+            candidate_code,
+            size=size,
+            seed=seed,
+            timeout_s=timeout_s,
+            enforce_safety=True,
         )
     )
     elapsed = time.perf_counter() - t0
@@ -436,15 +477,23 @@ def validate_semantic_equivalence(
             return SemanticValidationResult(
                 status=SemanticStatus.ISOLATION_UNAVAILABLE,
                 reason=res.isolation_error,
-                workload_id=workload_id, size=size, seed=seed,
-                original_ok=orig.ok, candidate_ok=bool(cand and cand.ok), elapsed_s=elapsed,
+                workload_id=workload_id,
+                size=size,
+                seed=seed,
+                original_ok=orig.ok,
+                candidate_ok=bool(cand and cand.ok),
+                elapsed_s=elapsed,
             )
         if res.timed_out:
             return SemanticValidationResult(
                 status=SemanticStatus.TIMEOUT,
                 reason=f"{role} timed out: {res.exc_msg}",
-                workload_id=workload_id, size=size, seed=seed,
-                original_ok=orig.ok, candidate_ok=bool(cand and cand.ok), elapsed_s=elapsed,
+                workload_id=workload_id,
+                size=size,
+                seed=seed,
+                original_ok=orig.ok,
+                candidate_ok=bool(cand and cand.ok),
+                elapsed_s=elapsed,
             )
     assert cand is not None
     if not orig.ok or not cand.ok:
@@ -453,8 +502,12 @@ def validate_semantic_equivalence(
         return SemanticValidationResult(
             status=SemanticStatus.SEMANTIC_MISMATCH,
             reason="Expected output variable missing in cell namespace",
-            workload_id=workload_id, size=size, seed=seed,
-            original_ok=orig.ok, candidate_ok=cand.ok, elapsed_s=elapsed,
+            workload_id=workload_id,
+            size=size,
+            seed=seed,
+            original_ok=orig.ok,
+            candidate_ok=cand.ok,
+            elapsed_s=elapsed,
         )
     eq, why = compare_outputs(orig.output, cand.output, rtol=rtol, atol=atol)
     status = (
@@ -463,6 +516,12 @@ def validate_semantic_equivalence(
         else (SemanticStatus.SEMANTICALLY_EQUIVALENT if eq else SemanticStatus.SEMANTIC_MISMATCH)
     )
     return SemanticValidationResult(
-        status=status, reason=why, workload_id=workload_id, size=size, seed=seed,
-        original_ok=orig.ok, candidate_ok=cand.ok, elapsed_s=elapsed,
+        status=status,
+        reason=why,
+        workload_id=workload_id,
+        size=size,
+        seed=seed,
+        original_ok=orig.ok,
+        candidate_ok=cand.ok,
+        elapsed_s=elapsed,
     )
