@@ -27,6 +27,7 @@ def load_ipython_extension(ip: Any) -> None:
     ip.events.register("pre_run_cell", session.pre_run_cell)
     ip.events.register("post_run_cell", session.post_run_cell)
     _sessions[ip] = session
+    session.warm_up()  # pay the one-off import cost now, not inside the first cell's 250 ms budget
 
 
 def unload_ipython_extension(ip: Any) -> None:
@@ -42,3 +43,4 @@ def unload_ipython_extension(ip: Any) -> None:
         except ValueError:
             log.debug("nexus: %s hook was not registered", event)
     ip.magics_manager.magics.get("line", {}).pop("nexus", None)
+    ip.magics_manager.magics.get("cell", {}).pop("nexus", None)

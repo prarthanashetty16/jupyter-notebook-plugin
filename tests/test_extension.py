@@ -153,7 +153,10 @@ def test_broken_pipeline_is_silent(shell, capsys):
     assert "exploded" not in captured.out + captured.err
 
 
-def test_slow_analysis_times_out_silently(shell, capsys):
+def test_slow_analysis_times_out_and_says_unknown(shell, capsys):
+    """A hard deadline (Tier 1 and the Tier 0 retry) never blocks the cell; it is reported as
+    UNKNOWN instead of staying silent, because silence would read as "safe"."""
+
     class Slow(NoopModel):
         name = "slow"
 
@@ -172,8 +175,15 @@ def test_slow_analysis_times_out_silently(shell, capsys):
     assert result.success
     assert elapsed < 0.8
     assert session.last_report is None
-    assert "[nexus]" not in capsys.readouterr().out
+    assert session.deadline_firings == 1
+    out = capsys.readouterr().out
+    assert "UNKNOWN" in out and "budget" in out
     assert session._active == 0 and session._in_hook is False
+
+    shell.run_cell("%nexus trigger unknown off")
+    capsys.readouterr()
+    shell.run_cell("df.drop_duplicates()")
+    assert "[nexus]" not in capsys.readouterr().out
 
 
 def test_reentrancy_inside_analysis_is_ignored(shell):

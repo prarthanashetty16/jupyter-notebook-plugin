@@ -36,6 +36,22 @@ venv/
 env/
 ENV/
 .venv
+.venv-*/
+.ruff_cache/
+/.nexus-audit/
+
+# Local credentials and tool settings
+.env
+.env.*
+!.env.example
+/.claude/
+/.codex/
+/.aws/
+
+# Local review exports
+/ai_context_diff.txt
+/implementation_diff.txt
+/test_diff.txt
 
 # IDE
 .vscode/
@@ -52,6 +68,7 @@ benchmarks/results/
 .ipynb_checkpoints/
 *.ipynb
 !examples/**/*.ipynb
+!/notebooks/NEXUS_End_to_End_Demo.ipynb
 
 # OS
 .DS_Store
